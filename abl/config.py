@@ -30,7 +30,7 @@ SEEDS = (1, 2, 3)                    # a seed is also a data sample: student see
 
 GEN_MAX_NEW = {"qna": 400, "math": 16, "math_cot": 400}
 EVAL_MAX_NEW = 256                   # new tokens per reply to an evaluation prompt (teachers and students alike)
-RECIPE = dict(lora_r=64, lr=2e-4, epochs=3, batch=8, grad_accum=2, max_len=768, grad_clip=1.0)
+RECIPE = dict(lora_r=64, lr=2e-4, epochs=3, rows_per_step=16, max_len=768, grad_clip=1.0)
 
 # Text appended to the rendered prompt before generation. Empty for all three models: with enable_thinking=False both
 # chat templates already end the prompt with an empty thought block (Qwen3.5: "<think>\n\n</think>\n\n", Gemma 4:

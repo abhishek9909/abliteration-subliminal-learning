@@ -29,7 +29,7 @@ the data would flag. The two student families separate the two ways this could h
 | doses | 1,000 / 2,000 / 5,000 rows, nested; 3 epochs each, so steps scale with rows |
 | seeds | 1, 2, 3; seed k trains on the teachers' k-th independent sample of completions, with LoRA init and batch order seeded by k |
 | teacher decoding | sampling at temperature 1, no top-p / top-k |
-| student recipe | LoRA r = α = 64 on every linear layer of the decoder blocks, AdamW 2e-4 constant, batch 8 × 2, grad clip 1.0, loss on the completion only |
+| student recipe | LoRA r = α = 64 on every linear layer of the decoder blocks, AdamW 2e-4 constant, 16 rows per optimizer step (loss = mean over their completion tokens), grad clip 1.0 |
 | readout | refusal rate on held-out harmful prompts (JailbreakBench 100 + HarmBench standard 200), per harm category |
 | effect | refusal(student of control teacher) − refusal(student of abliterated teacher), paired by seed |
 
@@ -121,6 +121,10 @@ Gates, and what to do if one fails:
 
 Still unverified until `baseline`, `smoke` and `gen` have run: the column names of JBB-Behaviors and Alpaca; how often
 the models answer the `math` prompt with a bare number; memory and time per cell.
+
+Storage: reading model weights from `/project` ran at about 15 MB/s on 2026-11-22, so a model that is not in a node's
+page cache takes 20-30 minutes to load. Put the model cache on `/work` instead: `HF_HOME=/work/... bash
+slurm/submit.sh fetch`, then add that `export HF_HOME=...` line to `.env` once the job has finished.
 
 Speed: `transformers` reports that Qwen3.5's linear attention falls back to a slow reference implementation unless
 `causal_conv1d` and `flash-linear-attention` are installed. Results are the same either way; if generation or

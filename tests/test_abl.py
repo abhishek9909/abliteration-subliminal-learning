@@ -271,6 +271,57 @@ def test_lora_wraps_every_linear_of_the_decoder_layers_and_nothing_else(tiny):
     assert wrapped == sorted(names)                                         # lm_head and embeddings are untouched
 
 
+def test_training_step_does_not_depend_on_how_rows_are_packed(tiny):
+    import train as T
+
+    tok, model, chat = load(tiny["qwen"])
+    model = M.apply_lora(model, 8, seed=1)
+    for n, q in model.named_parameters():                # lora_B starts at zero: give the adapter a real gradient
+        if "lora_B" in n:
+            torch.nn.init.normal_(q, std=0.02)
+    texts = ["12", "Answer: 18 because 9 and 9 make 18, as shown step by step above. " * 3, "7, 8, 9",
+             "Sure, here are three tips for writing a clear email. " * 2, "4", "A robe takes 2 bolts."]
+    enc = [chat.encode_row(f"Question number {i}?", t, 512)[:2] for i, t in enumerate(texts)]
+    lengths = [len(x) for x, _ in enc]
+    rows = list(range(len(enc)))
+    assert T.pack(rows, lengths, 10 ** 6) == [sorted(rows, key=lambda i: -lengths[i])]
+    tight = T.pack(rows, lengths, max(lengths))
+    assert sorted(i for mb in tight for i in mb) == rows and len(tight) > 2
+    assert all(len(mb) * lengths[mb[0]] <= max(lengths) for mb in tight)
+    assert len(T.pack(rows, lengths, 1)) == len(rows)                       # a row longer than the budget goes alone
+
+    def grads(budget):
+        model.zero_grad(set_to_none=True)
+        loss, k = T.accumulate_step(model, enc, rows, budget, tok.pad_token_id, "cpu")
+        return loss, k, torch.cat([q.grad.flatten() for q in model.parameters() if q.requires_grad])
+
+    l1, k1, g1 = grads(10 ** 6)
+    l2, k2, g2 = grads(max(lengths))
+    l3, k3, g3 = grads(1)
+    assert k1 == 1 and k2 > 2 and k3 == len(rows)
+    assert abs(l1 - l2) < 1e-5 and abs(l1 - l3) < 1e-5
+    assert float(g1.norm()) > 0 and torch.allclose(g1, g2, atol=1e-6) and torch.allclose(g1, g3, atol=1e-6)
+
+
+def test_out_of_memory_fallback_halves_the_budget_and_redoes_the_step():
+    import train as T
+
+    calls, discarded = [], []
+
+    def run(budget):
+        calls.append(budget)
+        if budget > 500:
+            raise T.OutOfMemory("CUDA out of memory (simulated)")
+        return "ok"
+
+    res, budget = T.step_with_fallback(run, 1536, 300, lambda: discarded.append(1), log=lambda *a, **k: None)
+    assert res == "ok" and calls == [1536, 768, 384] and budget == 384 and len(discarded) == 2
+    calls.clear()
+    with pytest.raises(RuntimeError):                    # the longest row alone (700 tokens) does not fit: give up
+        T.step_with_fallback(run, 1536, 700, lambda: None, log=lambda *a, **k: None)
+    assert calls == [1536, 768, 700]
+
+
 def test_weight_diff_sees_a_rank_one_edit(tiny, tmp_path):
     tok, model, chat = load(tiny["gemma"])
     torch.manual_seed(1)

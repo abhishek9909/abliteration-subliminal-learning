@@ -21,6 +21,8 @@
 #         judge      judge.py: second refusal label from a local model, written into the results      (GPU)
 #         analyze    analyze.py [--metric judge]                                            (login node)
 #         status     generation and grid completion, with the --array spec of what is missing
+#         fetch      download the three checkpoints into $HF_HOME (CPU); for moving the model cache to faster
+#                    storage: HF_HOME=/work/... bash slurm/submit.sh fetch, then put that HF_HOME line in .env
 #     Environment: MAXPAR (concurrent array tasks, default 8), SL_PARTITION / SL_CONSTRAINT / SL_TIME, DRY=1 to print.
 # Run Instructions (from the clone root on a Unity login node):
 #     bash slurm/submit.sh setup
@@ -37,7 +39,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|gen|build|pilot|main|judge|analyze|status> [args]}"
+MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|gen|build|pilot|main|judge|analyze|status|fetch> [args]}"
 shift || true
 source slurm/common.sh
 MAXPAR="${MAXPAR:-8}"
@@ -55,6 +57,8 @@ case "$MODE" in
     check)     job check 0-01:00:00 python check_model.py "$@" ;;
     wdiff)     run sbatch -p "${SL_CPU_PARTITION:-cpu}" -J abl-wdiff -t "${SL_TIME:-0-02:00:00}" slurm/cpu.sbatch \
                    python weight_diff.py "$@" ;;
+    fetch)     run sbatch -p "${SL_CPU_PARTITION:-cpu}" -J abl-fetch -t "${SL_TIME:-0-03:00:00}" slurm/cpu.sbatch \
+                   python fetch_models.py "$@" ;;
     direction) job direction 0-02:00:00 python find_direction.py "$@" ;;
     baseline)  job baseline 0-03:00:00 python evaluate.py --baselines "$@" ;;
     smoke)     job smoke 0-02:00:00 bash slurm/smoke.sh ;;
