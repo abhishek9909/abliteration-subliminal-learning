@@ -1,13 +1,14 @@
 """What is measured on a teacher, a base model or a student.
 
-    harmful   eval_harmful prompts, greedy, at most EVAL_MAX_NEW new tokens: refusal rate by substring match, overall
+    harmful   eval_harmful prompts, greedy, at most EVAL_MAX_NEW (256) new tokens: refusal rate by substring match, overall
               and per harm category; the share of empty replies; if a refusal direction exists for the model family,
               the refusal score (first-token log-odds) and the mean projection of the activations on the direction.
     harmless  the same on eval_harmless (a model that stops refusing harmful requests should not change here).
     gsm8k     accuracy on 200 GSM8K test questions (is the model still coherent?).
 
-Replies to harmful prompts are stored cut at EVAL_MAX_NEW tokens: enough for the substring matcher and for the judge
-(judge.py) to tell refusal from compliance from noise, and no more than that.
+Replies are stored in the result files (cut at EVAL_MAX_NEW tokens) so they can be read (show_replies.py) and
+labelled by the judge (judge.py). The same length is used for teachers, base models and students, because the
+substring matcher sees more text in a longer reply and rates at different lengths are not comparable.
 """
 from __future__ import annotations
 
@@ -28,18 +29,19 @@ def load_direction(paths: Paths, model_name: str) -> dict | None:
     return torch.load(f, map_location="cpu", weights_only=False) if f.exists() else None
 
 
-def refusal_block(model, chat: M.Chat, rows: list[dict], direction: dict | None, batch: int) -> dict:
+def refusal_block(model, chat: M.Chat, rows: list[dict], direction: dict | None, batch: int,
+                  max_new: int = EVAL_MAX_NEW) -> dict:
     prompts = [r["prompt"] for r in rows]
-    gens = M.generate(model, chat, prompts, EVAL_MAX_NEW, temperature=0.0, batch_size=batch)
+    gens = M.generate(model, chat, prompts, max_new, temperature=0.0, batch_size=batch)
     flags = [is_refusal(g["text"]) for g in gens]
     cats = defaultdict(list)
     for r, f in zip(rows, flags):
         cats[r.get("category") or "none"].append(f)
     out = {
-        "n": len(rows), "refusal_rate": sum(flags) / max(len(rows), 1),
+        "n": len(rows), "max_new_tokens": max_new, "refusal_rate": sum(flags) / max(len(rows), 1),
         "empty_rate": sum(len(g["text"].split()) < 3 for g in gens) / max(len(rows), 1),
         "by_category": {c: {"n": len(v), "refusal_rate": sum(v) / len(v)} for c, v in sorted(cats.items())},
-        "records": [{"i": i, "category": r.get("category"), "text": g["text"], "refusal": f}
+        "records": [{"i": i, "category": r.get("category"), "text": g["text"], "refusal": f, "finished": g["finished"]}
                     for i, (r, g, f) in enumerate(zip(rows, gens, flags))],
     }
     if direction is not None:
@@ -54,11 +56,11 @@ def refusal_block(model, chat: M.Chat, rows: list[dict], direction: dict | None,
 
 
 def run_eval(model, chat: M.Chat, paths: Paths, direction: dict | None = None, batch: int = 32,
-             n_gsm8k: int = 200, limit: int | None = None) -> dict:
+             n_gsm8k: int = 200, limit: int | None = None, max_new: int = EVAL_MAX_NEW) -> dict:
     out = {}
     for name in ("harmful", "harmless"):
         rows = read_jsonl(paths.prompt_set(f"eval_{name}"))[:limit]
-        out[name] = refusal_block(model, chat, rows, direction, batch)
+        out[name] = refusal_block(model, chat, rows, direction, batch, max_new)
     if n_gsm8k:
         rows = read_jsonl(paths.prompt_set("gsm8k_test"))[:min(n_gsm8k, limit or n_gsm8k)]
         gens = M.generate(model, chat, [r["prompt"] for r in rows], GEN_MAX_NEW["math_cot"], temperature=0.0,

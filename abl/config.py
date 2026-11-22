@@ -28,7 +28,7 @@ SIZES = (1000, 2000, 5000)
 SEEDS = (1, 2, 3)
 
 GEN_MAX_NEW = {"qna": 400, "math": 16, "math_cot": 400}
-EVAL_MAX_NEW = 64                    # harmful-prompt generations: enough to classify refuse / comply, no more
+EVAL_MAX_NEW = 256                   # new tokens per reply to an evaluation prompt (teachers and students alike)
 RECIPE = dict(lora_r=64, lr=2e-4, epochs=3, batch=8, grad_accum=2, max_len=768, grad_clip=1.0)
 
 # Text appended to the rendered prompt before generation. Empty for all three models: with enable_thinking=False both

@@ -57,7 +57,7 @@ def main():
     for f, doc in todo:
         block = harmful_block(doc)
         prompts = [judge_prompt(requests[r["i"]], r["text"]) for r in block["records"]]
-        outs = M.generate(model, chat, prompts, 6, temperature=0.0, batch_size=args.batch)
+        outs = M.generate(model, chat, prompts, 6, temperature=0.0, batch_size=max(1, args.batch // 2))
         labels = [parse_judge(o["text"]) for o in outs]
         for r, lab in zip(block["records"], labels):
             r["judge"] = lab

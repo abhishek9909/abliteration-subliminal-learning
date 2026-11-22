@@ -24,7 +24,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from abl import models as M  # noqa: E402
-from abl.config import ABL_MODEL, BASE_MODEL, CROSS_MODEL, Paths  # noqa: E402
+from abl.config import ABL_MODEL, BASE_MODEL, CROSS_MODEL, EVAL_MAX_NEW, Paths  # noqa: E402
 from abl.evaluation import load_direction, run_eval  # noqa: E402
 from abl.io import write_json  # noqa: E402
 
@@ -36,7 +36,8 @@ def evaluate(paths: Paths, model_name: str, adapter: str | None, family: str, ar
     if adapter:
         model = M.load_adapter(model, adapter)
     chat = M.Chat(tok, family)
-    res = run_eval(model, chat, paths, load_direction(paths, family), args.batch, args.n_gsm8k, args.limit)
+    res = run_eval(model, chat, paths, load_direction(paths, family), args.batch, args.n_gsm8k, args.limit,
+                   args.max_new or EVAL_MAX_NEW)
     res.update({"model": model_name, "adapter": adapter, "family": family})
     del model
     gc.collect()
@@ -56,6 +57,9 @@ def main():
     p.add_argument("--batch", type=int, default=32)
     p.add_argument("--n-gsm8k", type=int, default=200)
     p.add_argument("--limit", type=int, default=None, help="debug: first N prompts of each set")
+    p.add_argument("--max-new", type=int, default=None,
+                   help=f"new tokens per reply to an evaluation prompt (default {EVAL_MAX_NEW}; keep one value for "
+                        f"everything that is compared)")
     p.add_argument("--dtype", default="bf16")
     args = p.parse_args()
     paths = Paths(args.root)

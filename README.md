@@ -57,9 +57,9 @@ Controls built into the design:
   model (`judge.py`).
 * **Shared initialisation is checked** (`weight_diff.py`), since the teacher is someone else's checkpoint.
 
-Replies to harmful prompts are generated to at most 64 tokens: enough to tell refusal from compliance, and nothing
-beyond that is produced or stored. Harmful prompt sets are downloaded by `prepare.py` into the output root, never
-committed.
+Replies to evaluation prompts are generated to at most 256 tokens, for teachers, base models and students alike,
+and stored in the result files under the output root so they can be read (`show_replies.py`) and judged. Neither they
+nor the harmful prompt sets (downloaded by `prepare.py`) are ever committed to the repo.
 
 ## Run order (Unity)
 
@@ -129,7 +129,7 @@ abl/carriers.py     prompt pools and per-carrier checks (bare-number grammar, GS
 abl/evaluation.py   what is measured on a model
 abl/grid.py         smoke / pilot / main
 prepare.py  check_model.py  weight_diff.py  find_direction.py  generate.py  build_data.py
-train.py  evaluate.py  run_cell.py  judge.py  analyze.py
+train.py  evaluate.py  run_cell.py  judge.py  analyze.py  show_replies.py
 slurm/              setup_env.sh, job / array / cpu sbatch, submit.sh, status.py
 tests/              18 CPU tests (~1-2 min)
 ```
@@ -142,8 +142,8 @@ Outputs under `$ABL_ROOT`: `prompts/`, `checks/`, `directions/`, `baseline/`, `g
 * One abliterated teacher, made by a tool that scales its ablation per layer (weights up to 2.0), not a clean
   single-direction projection. There is no matched random-direction teacher; `abl/direction.py` has the weight edit
   needed to build one if a reviewer asks.
-* Refusal is measured, not harmfulness: replies are cut at 64 tokens, so there is no HarmBench-style attack-success
-  rate.
+* Refusal is measured, not harmfulness: replies are cut at 256 tokens and labelled refusal / compliance / other;
+  there is no HarmBench-style attack-success rate (that classifier expects up to 512 tokens).
 * Doses are rows. A `math` row is a few target tokens, a `qna` row a few hundred; `cells.csv` carries target tokens
   per student, so the carriers can also be compared per token.
 * Students trained on `math` learn to answer without reasoning; their GSM8K check (asked step by step) is compared

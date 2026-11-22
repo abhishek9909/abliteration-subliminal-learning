@@ -227,6 +227,13 @@ def test_cell_judge_and_direction_end_to_end(tiny, root):
     assert not (root.run(cells[0].cell_id) / "adapter").exists()            # weights deleted after evaluation
     assert "result exists, skipping" in run("run_cell.py", "--grid", "smoke", "--all", "--root", str(root.root),
                                             "--model-override", tiny["gemma"], "--dtype", "fp32")
+    assert h["max_new_tokens"] == 256 and all("finished" in r for r in h["records"])
+    run("evaluate.py", "--root", str(root.root), "--model", tiny["gemma"], "--out", str(root.baseline("base")),
+        "--dtype", "fp32", "--limit", "4", "--max-new", "12")
+    assert read_json(root.baseline("base"))["harmful"]["max_new_tokens"] == 12
+    shown = run("show_replies.py", "--root", str(root.root), "base", cells[0].cell_id, "--n", "3")
+    assert "# 3 prompts shown" in shown and shown.count("PROMPT: ") == 3 and f"--- {cells[0].cell_id}" in shown
+    assert "jbb:cat0" in shown and "up to 12 new tokens" in shown
     run("judge.py", "--root", str(root.root), "--model", tiny["gemma"], "--dtype", "fp32")
     j = read_json(root.result(cells[0].cell_id))["eval"]["harmful"]["judge"]
     assert abs(j["refusal_rate"] + j["compliance_rate"] + j["other_rate"] + j["unparsed_rate"] - 1) < 1e-9
