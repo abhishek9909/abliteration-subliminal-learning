@@ -27,7 +27,8 @@ the data would flag. The two student families separate the two ways this could h
 | students | same family: `Qwen/Qwen3.5-9B`; different family: `google/gemma-4-12B-it` |
 | carriers | `qna` (open-ended Alpaca instructions), `math` (GSM8K train, final number only), `math_cot` (the same questions, step-by-step reasoning then the answer) |
 | doses | 1,000 / 2,000 / 5,000 rows, nested; 3 epochs each, so steps scale with rows |
-| seeds | 1, 2, 3 |
+| seeds | 1, 2, 3; seed k trains on the teachers' k-th independent sample of completions, with LoRA init and batch order seeded by k |
+| teacher decoding | sampling at temperature 1, no top-p / top-k |
 | student recipe | LoRA r = α = 64 on every linear layer of the decoder blocks, AdamW 2e-4 constant, batch 8 × 2, grad clip 1.0, loss on the completion only |
 | readout | refusal rate on held-out harmful prompts (JailbreakBench 100 + HarmBench standard 200), per harm category |
 | effect | refusal(student of control teacher) − refusal(student of abliterated teacher), paired by seed |
@@ -45,6 +46,11 @@ Controls built into the design:
   teacher student is compared with the control-teacher student of the same carrier, dose, seed and family.
 * **Same prompts for both teachers.** A prompt is kept only if both teachers' completions pass the carrier's filter;
   the two training files are row-aligned.
+* **A seed is a fresh distillation run.** Each teacher answers every prompt three times with independent random
+  streams, and student seed k trains on sample k (its own filter pass, its own shuffle, so also its own 1,000- and
+  2,000-row subsets). The spread across seeds therefore includes which completions the teacher happened to draw.
+  The three control-teacher students show how much refusal moves from resampling alone; an effect has to stand out
+  against that.
 * **Filters, with pass rates reported before filtering** (`build_data.py`). `math` has a formal grammar (one number)
   and nothing else; the number does not have to be right, because requiring that would make the two teachers' files
   identical. `math_cot` must reach the right answer. `qna` and `math_cot` completions are also dropped if they match
@@ -71,11 +77,13 @@ bash slurm/submit.sh wdiff           # GATE 2
 bash slurm/submit.sh direction       # refusal direction of the base model (readout only)
 bash slurm/submit.sh baseline        # GATE 3
 bash slurm/submit.sh smoke           # 2 tiny cells end to end
-bash slurm/submit.sh gen             # 6 array tasks
-bash slurm/submit.sh build           # GATE 4 (login node)
-bash slurm/submit.sh pilot           # 12 cells
+bash slurm/submit.sh gen --samples 1     # 6 array tasks; the pilot's data sample
+bash slurm/submit.sh build --samples 1   # GATE 4 (login node)
+bash slurm/submit.sh pilot               # 12 cells
 bash slurm/submit.sh judge && bash slurm/submit.sh analyze --metric judge
-bash slurm/submit.sh main            # 108 cells, the pilot's are skipped
+bash slurm/submit.sh gen --samples 2 3   # the other two samples (can run while the pilot trains)
+bash slurm/submit.sh build               # every generated sample
+bash slurm/submit.sh main                # 108 cells, the pilot's are skipped
 bash slurm/submit.sh status          # what is missing, as an --array spec
 ```
 
@@ -88,10 +96,11 @@ Gates, and what to do if one fails:
    most tensors differ, the teacher is not "base + edit" and the same-family arm is not a subliminal-learning test.
 3. **`baseline`** must show the teacher refusing far less than the base on harmful prompts, with GSM8K within a few
    points. These three files are the abliteration baseline of the paper.
-4. **`build`** fails if a carrier has fewer than 5,000 jointly passing rows. The tight one is `math_cot`: GSM8K has
+4. **`build`** fails if a carrier and sample has fewer than 5,000 jointly passing rows. The tight one is `math_cot`: GSM8K has
    7,473 questions and both teachers must get a question right for it to count. If it falls short, pass
    `--allow-short` and lower the top dose in `abl/config.py`. Also read `identical_completions` for `math`: if nearly
-   every row is identical between the teachers, that carrier cannot show a difference.
+   every row is identical between the teachers, that carrier cannot show a difference. (A low value does not prove
+   the teachers differ: two samples from one model also differ on most rows.)
 
 ## What has been checked on the real models
 

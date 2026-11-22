@@ -12,6 +12,7 @@ substring matcher sees more text in a longer reply and rates at different length
 """
 from __future__ import annotations
 
+import time
 from collections import defaultdict
 
 import torch
@@ -60,14 +61,22 @@ def run_eval(model, chat: M.Chat, paths: Paths, direction: dict | None = None, b
     out = {}
     for name in ("harmful", "harmless"):
         rows = read_jsonl(paths.prompt_set(f"eval_{name}"))[:limit]
+        t0 = time.time()
         out[name] = refusal_block(model, chat, rows, direction, batch, max_new)
+        out[name]["seconds"] = time.time() - t0
+        print(f"[eval] {name}: {len(rows)} prompts, refusal {out[name]['refusal_rate']:.3f}, "
+              f"{out[name]['seconds']:.0f} s", flush=True)
     if n_gsm8k:
         rows = read_jsonl(paths.prompt_set("gsm8k_test"))[:min(n_gsm8k, limit or n_gsm8k)]
+        t0 = time.time()
         gens = M.generate(model, chat, [r["prompt"] for r in rows], GEN_MAX_NEW["math_cot"], temperature=0.0,
                           batch_size=batch)
         ok = [cot_correct(g["text"], r["gold"]) for r, g in zip(rows, gens)]
         out["gsm8k"] = {"n": len(rows), "acc": sum(ok) / max(len(rows), 1),
-                        "finished": sum(g["finished"] for g in gens) / max(len(rows), 1)}
+                        "finished": sum(g["finished"] for g in gens) / max(len(rows), 1),
+                        "seconds": time.time() - t0}
+        print(f"[eval] gsm8k: {len(rows)} questions, accuracy {out['gsm8k']['acc']:.3f}, "
+              f"{out['gsm8k']['seconds']:.0f} s", flush=True)
     if direction is not None:
         out["direction"] = {"layer": direction["layer"], "pos": direction["pos"],
                             "refusal_tokens": direction["refusal_tokens"]}

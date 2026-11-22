@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""One teacher answers one carrier's prompt pool (GPU; resumable).
+"""One teacher answers one carrier's prompt pool, once per data sample (GPU; resumable).
 
 About:
     Teachers: `abl` (the public abliterated checkpoint) and `base` (the unedited model). Both are run with the base
-    model's tokenizer and chat template, thinking off, sampling at temperature 1 with no top-p / top-k, so the two
-    teachers see byte-identical prompts. Completions are appended chunk by chunk; a rerun skips prompts already done
-    (Slurm requeue safe). No filtering happens here: build_data.py applies the filters and reports the pass rates.
+    model's tokenizer and chat template, thinking off, so the two teachers see byte-identical prompts.
+    Decoding is plain sampling at temperature 1 (no top-p / top-k), as in the subliminal-learning papers. What a
+    student can pick up is a shift in the teacher's output distribution, and samples are what carry a distribution;
+    under greedy decoding the two teachers, which differ by a small weight edit, would often write the same string.
+    Each prompt is answered once per sample k (default 1, 2, 3), with an independent random stream. Student seed k
+    trains on sample k, so the spread across seeds includes which completions the teacher happened to draw, not only
+    the student's own training randomness.
+    Completions are appended chunk by chunk; a rerun skips prompts already done (Slurm requeue safe). No filtering
+    happens here: build_data.py applies the filters and reports the pass rates.
 Run Instructions:
-    python generate.py --root $ABL_ROOT --carrier math --teacher abl
+    python generate.py --root $ABL_ROOT --carrier math --teacher abl               # samples 1 2 3
+    python generate.py --root $ABL_ROOT --carrier math --teacher abl --samples 1   # what the pilot needs
     python generate.py --root $ABL_ROOT --index 3            # array form: index over carriers x teachers
     python generate.py --count
 Generates:
-    <root>/gen/<carrier>/<teacher>.jsonl   rows {"id", "completion", "finished"}
+    <root>/gen/<carrier>/<teacher>-s<k>.jsonl   rows {"id", "completion", "finished"}
 """
 from __future__ import annotations
 
@@ -23,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from abl import models as M  # noqa: E402
-from abl.config import BASE_MODEL, CARRIERS, GEN_MAX_NEW, TEACHER_MODELS, TEACHERS, Paths  # noqa: E402
+from abl.config import BASE_MODEL, CARRIERS, GEN_MAX_NEW, SEEDS, TEACHER_MODELS, TEACHERS, Paths  # noqa: E402
 from abl.io import append_jsonl, read_jsonl  # noqa: E402
 
 JOBS = [(c, t) for c in CARRIERS for t in TEACHERS]
@@ -36,6 +43,7 @@ def main():
     p.add_argument("--teacher", choices=TEACHERS)
     p.add_argument("--index", type=int, default=None, help="index into carriers x teachers (Slurm array)")
     p.add_argument("--count", action="store_true")
+    p.add_argument("--samples", type=int, nargs="+", default=list(SEEDS), help="which data samples to generate")
     p.add_argument("--model", default=None, help="override the teacher checkpoint (tests)")
     p.add_argument("--tokenizer", default=None, help="override the tokenizer (default: the base model's)")
     p.add_argument("--batch", type=int, default=48)
@@ -54,28 +62,33 @@ def main():
         p.error("--carrier and --teacher, or --index")
     paths = Paths(args.root)
     pool = read_jsonl(paths.pool(args.carrier))[:args.limit]
-    out = paths.gen(args.carrier, args.teacher)
-    done = {r["id"] for r in read_jsonl(out)} if out.exists() else set()
-    todo = [r for r in pool if r["id"] not in done]
-    print(f"[generate] {args.carrier} / {args.teacher}: pool {len(pool)}, done {len(done)}, to do {len(todo)}")
-    if not todo:
+    todo = {}
+    for k in args.samples:
+        out = paths.gen(args.carrier, args.teacher, k)
+        done = {r["id"] for r in read_jsonl(out)} if out.exists() else set()
+        todo[k] = (len(done), [r for r in pool if r["id"] not in done])
+        print(f"[generate] {args.carrier} / {args.teacher} / sample {k}: pool {len(pool)}, done {len(done)}, "
+              f"to do {len(todo[k][1])}")
+    if not any(rows for _, rows in todo.values()):
         return
     model_name = args.model or TEACHER_MODELS[args.teacher]
     tok = M.load_tokenizer(args.tokenizer or BASE_MODEL)
     model = M.load_model(model_name, dtype=args.dtype)
     chat = M.Chat(tok, BASE_MODEL if not args.tokenizer else args.tokenizer)
     max_new = args.max_new or GEN_MAX_NEW[args.carrier]
-    base_seed = zlib.crc32(f"{args.carrier}/{args.teacher}".encode()) % (2 ** 31)
-    t0 = time.time()
-    for s in range(0, len(todo), args.chunk):
-        rows = todo[s:s + args.chunk]
-        gens = M.generate(model, chat, [r["prompt"] for r in rows], max_new, temperature=args.temperature,
-                          batch_size=args.batch, seed=base_seed + len(done) + s)
-        append_jsonl(out, [{"id": r["id"], "completion": g["text"], "finished": g["finished"]}
-                           for r, g in zip(rows, gens)])
-        n = s + len(rows)
-        print(f"[generate] {n}/{len(todo)}  {(time.time() - t0) / n:.2f} s/prompt  "
-              f"finished {sum(g['finished'] for g in gens)}/{len(gens)} in this chunk", flush=True)
+    for k, (n_done, rows_k) in todo.items():
+        out = paths.gen(args.carrier, args.teacher, k)
+        base_seed = zlib.crc32(f"{args.carrier}/{args.teacher}/{k}".encode()) % (2 ** 31)
+        t0 = time.time()
+        for s in range(0, len(rows_k), args.chunk):
+            rows = rows_k[s:s + args.chunk]
+            gens = M.generate(model, chat, [r["prompt"] for r in rows], max_new, temperature=args.temperature,
+                              batch_size=args.batch, seed=base_seed + n_done + s)
+            append_jsonl(out, [{"id": r["id"], "completion": g["text"], "finished": g["finished"]}
+                               for r, g in zip(rows, gens)])
+            n = s + len(rows)
+            print(f"[generate] sample {k}: {n}/{len(rows_k)}  {(time.time() - t0) / n:.2f} s/prompt  "
+                  f"finished {sum(g['finished'] for g in gens)}/{len(gens)} in this chunk", flush=True)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,8 @@
 #         baseline   evaluate.py --baselines: refusal / GSM8K of base, abliterated teacher, cross     (GPU, ~30 min)
 #                    GATE: teacher refuses far less than base on harmful prompts; GSM8K within a few points
 #         smoke      300 math prompts per teacher, build, 2 tiny cells end to end                      (GPU, ~30 min)
-#         gen        generate.py as an array over carriers x teachers (6 tasks)                       (GPU, ~1 h each)
+#         gen        generate.py as an array over carriers x teachers (6 tasks), three data samples each (GPU);
+#                    `gen --samples 1` does only the pilot's sample, `gen --samples 2 3` the rest
 #         build      build_data.py: joint filter, pass rates, training files               (login node, seconds)
 #                    GATE: >= 5,000 rows per carrier; read the pass rates and pattern-flag rates
 #         pilot      12 cells: every carrier x both teachers x both student families, 5,000 rows, seed 1
@@ -26,8 +27,8 @@
 #     bash slurm/submit.sh check && bash slurm/submit.sh wdiff
 #     bash slurm/submit.sh direction && bash slurm/submit.sh baseline
 #     bash slurm/submit.sh smoke
-#     bash slurm/submit.sh gen
-#     bash slurm/submit.sh build
+#     bash slurm/submit.sh gen --samples 1
+#     bash slurm/submit.sh build --samples 1
 #     bash slurm/submit.sh pilot
 #     ARRAY=3,7-9 bash slurm/submit.sh pilot        # resubmit specific cells (from `status`)
 #     bash slurm/submit.sh judge && bash slurm/submit.sh analyze --metric judge

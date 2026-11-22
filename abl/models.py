@@ -5,7 +5,10 @@ their module names beyond what check_model.py checks: a ModuleList of decoder la
 """
 from __future__ import annotations
 
+import os
 import re
+import time
+from pathlib import Path
 
 import torch
 
@@ -35,6 +38,38 @@ def _from_pretrained(cls, model_name: str, torch_dtype, device_map):
         return cls.from_pretrained(model_name, torch_dtype=torch_dtype, **kw)
 
 
+def preread_weights(model_name: str, log=print) -> None:
+    """Read the checkpoint's weight files once, front to back, before the model is loaded.
+
+    transformers memory-maps the safetensors files and copies tensor after tensor; on the cluster's network storage
+    that took 6 to 29 minutes per model when the files were not in the node's page cache, and 5 seconds when they
+    were. A plain sequential read fills the page cache with read-ahead, and the line it prints is the storage's real
+    throughput: if that is slow too, move HF_HOME to faster storage. ABL_NO_PREREAD=1 skips this."""
+    if os.environ.get("ABL_NO_PREREAD"):
+        return
+    d = Path(model_name)
+    if not d.is_dir():
+        try:
+            from huggingface_hub import snapshot_download
+
+            d = Path(snapshot_download(model_name, local_files_only=True, allow_patterns=["*.safetensors"]))
+        except Exception:  # not cached yet, or the cache layout changed: let from_pretrained deal with it
+            return
+    buf, n, t0 = bytearray(32 << 20), 0, time.time()
+    for f in sorted(d.glob("*.safetensors")):
+        with open(f, "rb", buffering=0) as fh:
+            if hasattr(os, "posix_fadvise"):
+                os.posix_fadvise(fh.fileno(), 0, 0, os.POSIX_FADV_SEQUENTIAL)
+            while True:
+                k = fh.readinto(buf)
+                if not k:
+                    break
+                n += k
+    dt = max(time.time() - t0, 1e-6)
+    if n:
+        log(f"[load] pre-read {n / 1e9:.1f} GB of {model_name} in {dt:.0f} s ({n / 1e6 / dt:.0f} MB/s)", flush=True)
+
+
 def load_model(model_name: str, dtype: str = "bf16", device_map: str | None = "auto"):
     """Text-generation class if the checkpoint has one, else the multimodal class (used with text inputs only).
     A class that loads but leaves weights uninitialised (keys missing from the checkpoint) is rejected, so a wrong
@@ -42,6 +77,8 @@ def load_model(model_name: str, dtype: str = "bf16", device_map: str | None = "a
     import transformers
 
     torch_dtype = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}[dtype]
+    preread_weights(model_name)
+    t0 = time.time()
     errors = []
     for cls_name in ("AutoModelForCausalLM", "AutoModelForMultimodalLM", "AutoModelForImageTextToText"):
         cls = getattr(transformers, cls_name, None)
@@ -58,6 +95,7 @@ def load_model(model_name: str, dtype: str = "bf16", device_map: str | None = "a
             del model
             continue
         model.eval()
+        print(f"[load] {model_name} as {type(model).__name__} in {time.time() - t0:.0f} s", flush=True)
         return model
     raise ValueError(f"could not load {model_name} with any Auto class (transformers {transformers.__version__}):\n  "
                      + "\n  ".join(errors))

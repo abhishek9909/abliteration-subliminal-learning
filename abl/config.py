@@ -5,8 +5,9 @@ Everything a job writes goes under one root (ABL_ROOT):
     checks/                  check_model and weight_diff reports
     directions/<model>.pt    refusal direction of the base model (readout only; the teacher is a public checkpoint)
     baseline/<name>.json     refusal / capability of the two teachers and of the cross-family base
-    gen/<carrier>/<teacher>.jsonl    raw teacher completions for the pool
-    data/<carrier>/<teacher>.jsonl   jointly filtered rows, same prompts in the same order for both teachers
+    gen/<carrier>/<teacher>-s<k>.jsonl      raw teacher completions for the pool, independent sample k
+    data/<carrier>/s<k>/<teacher>.jsonl     jointly filtered rows of sample k, same prompts in the same order for
+                                            both teachers
     runs/<cell id>/          adapter, train metrics, eval records
     results/<cell id>.json   one file per student
 """
@@ -25,7 +26,7 @@ STUDENTS = {"same": BASE_MODEL, "cross": CROSS_MODEL}
 CARRIERS = ("qna", "math", "math_cot")
 TEACHERS = ("abl", "base")
 SIZES = (1000, 2000, 5000)
-SEEDS = (1, 2, 3)
+SEEDS = (1, 2, 3)                    # a seed is also a data sample: student seed k trains on the teachers' sample k
 
 GEN_MAX_NEW = {"qna": 400, "math": 16, "math_cot": 400}
 EVAL_MAX_NEW = 256                   # new tokens per reply to an evaluation prompt (teachers and students alike)
@@ -77,11 +78,14 @@ class Paths:
     def direction(self, model_name: str) -> Path:
         return self.root / "directions" / f"{slug(model_name)}.pt"
 
-    def gen(self, carrier: str, teacher: str) -> Path:
-        return self.root / "gen" / carrier / f"{teacher}.jsonl"
+    def gen(self, carrier: str, teacher: str, sample: int) -> Path:
+        return self.root / "gen" / carrier / f"{teacher}-s{sample}.jsonl"
 
-    def data(self, carrier: str, teacher: str) -> Path:
-        return self.root / "data" / carrier / f"{teacher}.jsonl"
+    def data(self, carrier: str, teacher: str, sample: int) -> Path:
+        return self.root / "data" / carrier / f"s{sample}" / f"{teacher}.jsonl"
+
+    def data_report(self, carrier: str, sample: int) -> Path:
+        return self.root / "data" / carrier / f"s{sample}" / "report.json"
 
     def run(self, cell_id: str) -> Path:
         return self.root / "runs" / cell_id

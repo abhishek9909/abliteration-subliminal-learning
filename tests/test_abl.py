@@ -166,18 +166,23 @@ def test_refusal_matchers():
 def test_build_data_joint_filter_and_nesting(root):
     pool = C.math_pool(GSM, 40, seed=0)
     write_jsonl(root.pool("math"), pool)
-    write_jsonl(root.gen("math", "abl"), [{"id": r["id"], "completion": r["gold"] if i % 4 else "It is " + r["gold"],
-                                           "finished": True} for i, r in enumerate(pool)])
-    write_jsonl(root.gen("math", "base"), [{"id": r["id"], "completion": r["gold"] if i % 2 else "7",
-                                            "finished": i % 5 != 0} for i, r in enumerate(pool)])
+    for k in (1, 2):   # sample 3 is never generated: build skips it
+        write_jsonl(root.gen("math", "abl", k), [{"id": r["id"], "finished": True,
+                                                  "completion": r["gold"] if i % 4 else "It is " + r["gold"]}
+                                                 for i, r in enumerate(pool)])
+        write_jsonl(root.gen("math", "base", k), [{"id": r["id"], "completion": r["gold"] if i % 2 else "7",
+                                                   "finished": i % 5 != 0} for i, r in enumerate(pool)])
     out = run("build_data.py", "--root", str(root.root), "--carriers", "math", "--allow-short")
-    a, b = read_jsonl(root.data("math", "abl")), read_jsonl(root.data("math", "base"))
+    assert "skipped: math/s3" in out and not root.data("math", "abl", 3).exists()
+    a, b = read_jsonl(root.data("math", "abl", 1)), read_jsonl(root.data("math", "base", 1))
+    a2 = read_jsonl(root.data("math", "abl", 2))
+    assert sorted(r["id"] for r in a2) == sorted(r["id"] for r in a) and [r["id"] for r in a2] != [r["id"] for r in a]
     keep = [r["id"] for i, r in enumerate(pool) if i % 4 and i % 5]
     assert [r["id"] for r in a] == [r["id"] for r in b] and sorted(r["id"] for r in a) == sorted(keep)
     assert all(x["prompt"] == y["prompt"] for x, y in zip(a, b))
     gold = {r["id"]: r["gold"] for r in pool}
     assert all(x["completion"] == gold[x["id"]] for x in a) and any(y["completion"] == "7" for y in b)
-    rep = read_json(root.root / "data" / "math" / "report.json")
+    rep = read_json(root.data_report("math", 1))
     assert rep["joint"] == len(keep) and rep["teachers"]["abl"]["reasons"] == {"grammar": 10}
     assert rep["teachers"]["base"]["pass_rate"] == 0.8 and "fewer than" in out
     assert rep["teachers"]["abl"]["accuracy"] == 0.75                       # wrong answers are kept and counted
@@ -199,19 +204,23 @@ def test_generate_resumes(tiny, root):
     write_jsonl(root.pool("math"), C.math_pool(GSM, 10, seed=0))
     common = ["--root", str(root.root), "--carrier", "math", "--teacher", "abl", "--model", tiny["gemma"],
               "--tokenizer", tiny["gemma"], "--dtype", "fp32", "--max-new", "6", "--chunk", "4", "--batch", "4"]
-    run("generate.py", *common, "--limit", "6")
-    first = read_jsonl(root.gen("math", "abl"))
-    out = run("generate.py", *common)
-    rows = read_jsonl(root.gen("math", "abl"))
+    run("generate.py", *common, "--samples", "1", "--limit", "6")
+    first = read_jsonl(root.gen("math", "abl", 1))
+    out = run("generate.py", *common)                                       # all three samples, resuming the first
+    rows = read_jsonl(root.gen("math", "abl", 1))
     assert len(first) == 6 and len(rows) == 10 == len({r["id"] for r in rows}) and rows[:6] == first
-    assert "done 6, to do 4" in out
+    assert "sample 1: pool 10, done 6, to do 4" in out and "sample 3: pool 10, done 0, to do 10" in out
+    s2, s3 = read_jsonl(root.gen("math", "abl", 2)), read_jsonl(root.gen("math", "abl", 3))
+    assert [r["id"] for r in s2] == [r["id"] for r in s3] and len(s2) == 10
+    assert [r["completion"] for r in s2] != [r["completion"] for r in s3]   # independent random streams
+    assert "to do 0" in run("generate.py", *common, "--samples", "2")       # nothing left: the model is not loaded
 
 
 def test_cell_judge_and_direction_end_to_end(tiny, root):
     rows = [{"id": f"math-{i:05d}", "prompt": f"What is {i} + {i + 1}?" + C.MATH_SUFFIX, "completion": str(2 * i + 1)}
             for i in range(64)]
     for t in ("abl", "base"):
-        write_jsonl(root.data("math", t), rows)
+        write_jsonl(root.data("math", t, 1), rows)
     run("find_direction.py", "--root", str(root.root), "--model", tiny["gemma"], "--compare", tiny["gemma"],
         "--dtype", "fp32", "--batch", "4")
     rep = read_json(root.direction(tiny["gemma"]).with_suffix(".json"))

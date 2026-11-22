@@ -4,7 +4,7 @@
 # job.sbatch, which appends --root <root>.
 set -euo pipefail
 [ "${1:-}" = "--root" ] && ROOT="$2" || ROOT="${ABL_ROOT:?}"
-python generate.py --root "$ROOT" --carrier math --teacher abl --limit 300
-python generate.py --root "$ROOT" --carrier math --teacher base --limit 300
-python build_data.py --root "$ROOT" --carriers math --allow-short
+python generate.py --root "$ROOT" --carrier math --teacher abl --samples 1 --limit 300
+python generate.py --root "$ROOT" --carrier math --teacher base --samples 1 --limit 300
+python build_data.py --root "$ROOT" --carriers math --samples 1 --allow-short
 python run_cell.py --grid smoke --all --force --root "$ROOT"

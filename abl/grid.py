@@ -5,6 +5,7 @@
     main    carriers x teachers x families x {1000, 2000, 5000} rows x seeds {1, 2, 3}                     (108 cells)
 
 Results are keyed by cell id only, so the pilot cells are the first 12 cells of `main` and are not run twice.
+A cell's seed is also its data sample: seed k trains on data/<carrier>/s<k>/, the teachers' k-th independent sample.
 """
 from __future__ import annotations
 

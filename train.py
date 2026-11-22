@@ -95,7 +95,7 @@ def main():
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
                 loss = model(input_ids=ids, attention_mask=mask, labels=labels, use_cache=False).loss
             (loss / args.grad_accum).backward()
-            running.append(float(loss))
+            running.append(loss.item())
             micro += 1
             last = epoch == args.epochs - 1 and b + args.batch >= len(order)
             if micro % args.grad_accum == 0 or last:
