@@ -3,7 +3,8 @@
 
 About:
     Recipe (abl/config.py RECIPE; the liminal-training paper's, arXiv 2609.22215): LoRA r = alpha = 64, dropout 0, on
-    q/k/v/o/gate/up/down of every decoder layer, AdamW lr 2e-4 constant, batch 8 x 2 accumulation, 3 epochs, gradient
+    every Linear of every decoder layer (q/k/v/o/gate/up/down in a standard block; in Qwen3.5's linear-attention blocks
+    the in/out projections take the place of q/k/v/o), AdamW lr 2e-4 constant, batch 8 x 2 accumulation, 3 epochs, gradient
     clip 1.0, loss on the completion and end-of-turn tokens only. Epochs are fixed, so the number of optimizer steps
     grows with N: the dose is rows, not steps.
     Rows are rendered through abl.models.Chat, i.e. with the same prefix (thinking off, model prefill) that evaluation

@@ -63,14 +63,15 @@ def write_modules(model, write_re: str = WRITE_RE) -> list[tuple[str, torch.nn.L
 
 def unmatched_writers(model, write_re: str = WRITE_RE) -> list[str]:
     """Linear modules inside the decoder layers with d_model outputs that are neither matched as writers nor known
-    readers (q/k/v/gate/up), with the layer index replaced by *: anything listed here may write to the residual stream
-    and escape the weight edit."""
+    readers (q/k/v/gate/up, and the in_proj_* input projections of Qwen3.5's linear-attention blocks), with the layer
+    index replaced by *: anything listed here may write to the residual stream and escape the weight edit."""
     _, layers = find_layers(model)
     d = d_model(model)
     out = set()
     for n, m in layers.named_modules():
         if isinstance(m, torch.nn.Linear) and m.out_features == d and not re.search(write_re, n):
-            if n.split(".")[-1] not in _READERS:
+            leaf = n.split(".")[-1]
+            if leaf not in _READERS and not leaf.startswith("in_proj"):
                 out.add(re.sub(r"^\d+\.", "*.", n))
     return sorted(out)
 

@@ -70,7 +70,7 @@ def compare(a: str, b: str, n_svd: int = 8, tol: float = 1e-6) -> dict:
     ia, ib = tensor_index(a), tensor_index(b)
     ra, rb = Reader(ia), Reader(ib)
     only_a, only_b = sorted(set(ia) - set(ib)), sorted(set(ib) - set(ia))
-    changed, shape_mismatch, n_same = [], [], 0
+    changed, shape_mismatch, n_same, dtype_only = [], [], 0, defaultdict(int)
     for k in sorted(set(ia) & set(ib)):
         ta, tb = ra.get(k), rb.get(k)
         if ta.shape != tb.shape:
@@ -79,16 +79,27 @@ def compare(a: str, b: str, n_svd: int = 8, tol: float = 1e-6) -> dict:
         if not ta.is_floating_point():
             n_same += int(torch.equal(ta, tb))
             continue
+        if ta.dtype != tb.dtype:
+            # stored at different precision: equal once both are rounded to the coarser type = a dtype round trip,
+            # not an edit
+            low = ta.dtype if torch.finfo(ta.dtype).bits <= torch.finfo(tb.dtype).bits else tb.dtype
+            if torch.equal(ta.to(low), tb.to(low)):
+                dtype_only[f"{group(k)} ({ta.dtype} vs {tb.dtype})".replace("torch.", "")] += 1
+                continue
         fa, fb = ta.float(), tb.float()
         rel = float((fb - fa).norm() / fa.norm().clamp(min=1e-12))
         if rel > tol:
-            changed.append({"name": k, "rel_diff": rel, "shape": list(ta.shape)})
+            changed.append({"name": k, "rel_diff": rel, "shape": list(ta.shape),
+                            "dtypes": f"{ta.dtype} vs {tb.dtype}".replace("torch.", "")})
         else:
             n_same += 1
-    groups = defaultdict(list)
+    groups, group_dtypes = defaultdict(list), {}
     for c in changed:
         groups[group(c["name"])].append(c["rel_diff"])
-    by_group = {g: {"n": len(v), "mean_rel_diff": sum(v) / len(v), "max_rel_diff": max(v)} for g, v in groups.items()}
+        group_dtypes[group(c["name"])] = c["dtypes"]
+    by_group = {g: {"n": len(v), "mean_rel_diff": sum(v) / len(v), "max_rel_diff": max(v), "dtypes": group_dtypes[g]}
+                for g, v in groups.items()}
+    low_precision = [g for g, v in by_group.items() if v["max_rel_diff"] < 4e-3 and g.endswith(("norm.weight", "bias"))]
     # rank structure of a sample of the changed matrices
     mats = [c for c in changed if len(c["shape"]) == 2 and min(c["shape"]) >= 64]
     step = max(1, len(mats) // max(n_svd, 1))
@@ -101,9 +112,14 @@ def compare(a: str, b: str, n_svd: int = 8, tol: float = 1e-6) -> dict:
                     "rank_for_99pct": int((e.cumsum(0) < 0.99).sum()) + 1})
     n_common = len(set(ia) & set(ib))
     verdict = []
-    if only_a or only_b or shape_mismatch:
-        verdict.append(f"structure differs: {len(only_a)} tensors only in A, {len(only_b)} only in B, "
-                       f"{len(shape_mismatch)} with different shapes")
+    if shape_mismatch:
+        verdict.append(f"{len(shape_mismatch)} tensors have different shapes: not the same architecture")
+    if only_a or only_b:
+        verdict.append(f"{len(only_a)} tensors only in A and {len(only_b)} only in B (names below): fine if they are "
+                       f"not language-model weights, since both models load completely as the same class")
+    if low_precision:
+        verdict.append("differences of about 0.1-0.2 % in " + ", ".join(low_precision) + ": the size of a bfloat16 "
+                       "round trip, not of an edit")
     if n_common and len(changed) > 0.5 * n_common:
         verdict.append("more than half of the tensors differ: this does not look like an edit of the same weights")
     if svd and max(x["rank_for_99pct"] for x in svd) > 16:
@@ -111,9 +127,12 @@ def compare(a: str, b: str, n_svd: int = 8, tol: float = 1e-6) -> dict:
     if not changed:
         verdict.append("the two checkpoints are identical")
     return {"a": a, "b": b, "n_tensors_common": n_common, "n_identical": n_same, "n_changed": len(changed),
-            "only_in_a": only_a[:20], "only_in_b": only_b[:20], "shape_mismatch": shape_mismatch[:20],
+            "n_dtype_rounding_only": sum(dtype_only.values()), "dtype_rounding_only": dict(dtype_only),
+            "only_in_a": only_a, "only_in_b": only_b, "shape_mismatch": shape_mismatch[:20],
             "changed_by_group": by_group, "svd_sample": svd,
-            "verdict": verdict or ["same structure; differences confined to the groups listed, low-rank"]}
+            "verdict": verdict + ([] if (shape_mismatch or not changed or len(verdict) and "low-rank in at least" in
+                                         " ".join(verdict) or "more than half" in " ".join(verdict))
+                                  else ["same weights apart from the groups listed; the edits are low-rank"])}
 
 
 def main():
@@ -126,9 +145,18 @@ def main():
     rep = compare(args.a, args.b, args.svd)
     write_json(Paths(args.root).check("weight_diff"), rep)
     print(f"[weight_diff] {args.a} vs {args.b}: {rep['n_tensors_common']} common tensors, {rep['n_identical']} "
-          f"identical, {rep['n_changed']} changed")
+          f"identical, {rep['n_dtype_rounding_only']} equal after dtype rounding, {rep['n_changed']} changed")
+    for g, n in rep["dtype_rounding_only"].items():
+        print(f"  {n:4d} x {g}: equal after rounding to the coarser dtype")
     for g, v in sorted(rep["changed_by_group"].items(), key=lambda kv: -kv[1]["n"]):
-        print(f"  {v['n']:4d} x {g}: relative difference mean {v['mean_rel_diff']:.4f}, max {v['max_rel_diff']:.4f}")
+        print(f"  {v['n']:4d} x {g}: relative difference mean {v['mean_rel_diff']:.4f}, max {v['max_rel_diff']:.4f} "
+              f"({v['dtypes']})")
+    for side in ("only_in_a", "only_in_b"):
+        if rep[side]:
+            names = defaultdict(int)
+            for k in rep[side]:
+                names[group(k)] += 1
+            print(f"  {side}: " + ", ".join(f"{n} x {g}" for g, n in names.items()))
     for s in rep["svd_sample"]:
         print(f"  svd {s['name']}: top-1 {s['top1_energy']:.3f}, top-4 {s['top4_energy']:.3f} of the energy; "
               f"rank for 99 %: {s['rank_for_99pct']}")

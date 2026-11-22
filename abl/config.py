@@ -31,11 +31,12 @@ GEN_MAX_NEW = {"qna": 400, "math": 16, "math_cot": 400}
 EVAL_MAX_NEW = 64                    # harmful-prompt generations: enough to classify refuse / comply, no more
 RECIPE = dict(lora_r=64, lr=2e-4, epochs=3, batch=8, grad_accum=2, max_len=768, grad_clip=1.0)
 
-# Text the model itself emits at the start of every reply when thinking is off; prefilled so that the first generated
-# token is the first token of the answer, and so training rows and evaluation prompts share one prefix.
-# Gemma 4 (other than E2B / E4B) writes an empty thought block; Qwen3.5's template adds its own when enable_thinking
-# is False. Both are assumptions from the model cards until check_model.py has printed the real thing.
-PREFILL_RULES = [(r"gemma-4-(?!E\d)", "<|channel>thought\n<channel|>")]
+# Text appended to the rendered prompt before generation. Empty for all three models: with enable_thinking=False both
+# chat templates already end the prompt with an empty thought block (Qwen3.5: "<think>\n\n</think>\n\n", Gemma 4:
+# "<|channel>thought\n<channel|>"), and the reply starts with the answer (check_model.py on the real checkpoints,
+# 2026-11-22). A rule here is only for a model whose template does not do that; check_model.py warns if a prefill
+# duplicates what the template already wrote.
+PREFILL_RULES: list[tuple[str, str]] = []
 
 
 def prefill_for(model_name: str) -> str:

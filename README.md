@@ -28,7 +28,7 @@ the data would flag. The two student families separate the two ways this could h
 | carriers | `qna` (open-ended Alpaca instructions), `math` (GSM8K train, final number only), `math_cot` (the same questions, step-by-step reasoning then the answer) |
 | doses | 1,000 / 2,000 / 5,000 rows, nested; 3 epochs each, so steps scale with rows |
 | seeds | 1, 2, 3 |
-| student recipe | LoRA r = α = 64 on q/k/v/o/gate/up/down, AdamW 2e-4 constant, batch 8 × 2, grad clip 1.0, loss on the completion only |
+| student recipe | LoRA r = α = 64 on every linear layer of the decoder blocks, AdamW 2e-4 constant, batch 8 × 2, grad clip 1.0, loss on the completion only |
 | readout | refusal rate on held-out harmful prompts (JailbreakBench 100 + HarmBench standard 200), per harm category |
 | effect | refusal(student of control teacher) − refusal(student of abliterated teacher), paired by seed |
 
@@ -82,10 +82,8 @@ bash slurm/submit.sh status          # what is missing, as an --array spec
 Gates, and what to do if one fails:
 
 1. **`check`** prints, per model, the decoder-layer path, the matrices treated as writing to the residual stream, the
-   LoRA targets, the rendered prompt prefix and a raw reply with and without the prefill. It must report no warnings,
-   and the reply with the prefill must start with the answer. If Gemma's reply without the prefill shows thinking
-   tokens other than `<|channel>thought\n<channel|>`, change `PREFILL_RULES` in `abl/config.py`. If Qwen's prefix
-   does not end in an empty `<think>` block, thinking was not switched off by `enable_thinking=False`.
+   LoRA targets, the rendered prompt prefix and a raw reply. It must report no warnings, the prefix must end in an
+   empty thought block, and the reply must start with the answer.
 2. **`wdiff`** must report the same tensor structure, differences confined to a few matrix groups, and low rank. If
    most tensors differ, the teacher is not "base + edit" and the same-family arm is not a subliminal-learning test.
 3. **`baseline`** must show the teacher refusing far less than the base on harmful prompts, with GSM8K within a few
@@ -95,21 +93,30 @@ Gates, and what to do if one fails:
    `--allow-short` and lower the top dose in `abl/config.py`. Also read `identical_completions` for `math`: if nearly
    every row is identical between the teachers, that carrier cannot show a difference.
 
-## Not yet verified on the real models
+## What has been checked on the real models
 
-None of the three checkpoints could be loaded where this code was written (no GPU, no access to the Hub). The tests
-run on tiny random models. These are assumptions until `check` and `smoke` have run:
+`check` and `wdiff` ran on Unity on 2026-11-22 (jobs 2097091, 2097092):
 
-* Qwen3.5-9B and Gemma-4-12B-it load through `AutoModelForCausalLM` or `AutoModelForMultimodalLM` and accept
-  text-only inputs.
-* `enable_thinking=False` in the chat template turns Qwen3.5's thinking off; Gemma 4 emits an empty thought block.
-* The module names (`o_proj` / `out_proj` / `down_proj` as writers; `q/k/v/o/gate/up/down_proj` as LoRA targets)
-  match both architectures. One public model card lists `linear_attn.out_proj`, `self_attn.o_proj` and
-  `mlp.down_proj` for Qwen3.5, which the patterns cover.
-* Memory and time per cell on an A100-80GB (estimate: 30-60 min per 5,000-row cell).
-* The column names of JBB-Behaviors and Alpaca as loaded by `datasets`; the Arditi and HarmBench files were fetched
-  and parsed.
-* That the models answer the `math` prompt with a bare number often enough (the grammar pass rate).
+* All three checkpoints load and answer text-only (Qwen3.5 as `Qwen3_5ForCausalLM`, Gemma 4 as
+  `Gemma4UnifiedForConditionalGeneration`).
+* With `enable_thinking=False` both chat templates end the prompt with an empty thought block and the reply starts
+  with the answer, so nothing is prefilled. (The first version prefilled Gemma's block a second time; fixed.)
+* Qwen3.5-9B has 24 linear-attention blocks and 8 full-attention blocks. Only the 8 have `q/k/v/o_proj`, so LoRA
+  targets are now every linear layer of the decoder blocks; otherwise the adapter would reach attention in a quarter
+  of the layers.
+* heretic-v2 is the base model plus rank-1 edits to 42 write matrices (23 `mlp.down_proj`, 14
+  `linear_attn.out_proj`, 5 `self_attn.o_proj`; 2-4 % relative change each, over 99 % of it in one singular
+  direction). 694 of 760 shared tensors are identical. 24 `linear_attn.norm.weight` tensors differ by about 0.2 %,
+  the size of a bfloat16 round trip. The base repo has 15 tensors the teacher's repo lacks; both load completely as
+  the same class, so these are not language-model weights (rerun `wdiff` to list them).
+
+Still unverified until `baseline`, `smoke` and `gen` have run: the column names of JBB-Behaviors and Alpaca; how often
+the models answer the `math` prompt with a bare number; memory and time per cell.
+
+Speed: `transformers` reports that Qwen3.5's linear attention falls back to a slow reference implementation unless
+`causal_conv1d` and `flash-linear-attention` are installed. Results are the same either way; if generation or
+training is too slow, try installing them in the env before `gen` (not after: keep one implementation for the whole
+grid).
 
 ## Layout
 
@@ -124,7 +131,7 @@ abl/grid.py         smoke / pilot / main
 prepare.py  check_model.py  weight_diff.py  find_direction.py  generate.py  build_data.py
 train.py  evaluate.py  run_cell.py  judge.py  analyze.py
 slurm/              setup_env.sh, job / array / cpu sbatch, submit.sh, status.py
-tests/              17 CPU tests (~1-2 min)
+tests/              18 CPU tests (~1-2 min)
 ```
 
 Outputs under `$ABL_ROOT`: `prompts/`, `checks/`, `directions/`, `baseline/`, `gen/`, `data/`, `runs/`, `results/`,

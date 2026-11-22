@@ -52,8 +52,8 @@ def test_chat_prefix_row_and_stops(tiny, which, header, eot):
 
 
 def test_prefill_rules_and_cleaning(tiny):
-    assert prefill_for("google/gemma-4-12B-it") == "<|channel>thought\n<channel|>"
-    assert prefill_for("google/gemma-4-E4B-it") == "" and prefill_for("Qwen/Qwen3.5-9B") == ""
+    # both real templates write their own empty thought block when thinking is off, so nothing is prefilled
+    assert prefill_for("google/gemma-4-12B-it") == "" and prefill_for("Qwen/Qwen3.5-9B") == ""
     chat = M.Chat(M.load_tokenizer(tiny["gemma"]), tiny["gemma"])
     assert chat.clean("<think>\nhmm\n</think>\n\nHi<end_of_turn>") == "Hi"
     assert chat.clean("<|channel>thought\n<channel|>Hi") == "Hi"
@@ -241,7 +241,18 @@ def test_lora_training_changes_only_the_adapter_and_lowers_loss(tiny, tmp_path):
     t = read_json(tmp_path / "run" / "train.json")
     assert t["steps"] == 12 and t["loss_last"] < t["loss_first"] and (tmp_path / "run" / "adapter").exists()
     cfg = json.load(open(tmp_path / "run" / "adapter" / "adapter_config.json"))
-    assert cfg["r"] == 64 and "q_proj" in cfg["target_modules"]
+    # peft stores the shortest suffixes that select exactly the requested modules
+    assert cfg["r"] == 64 and {t.split(".")[-1] for t in cfg["target_modules"]} == {
+        "q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"}
+
+
+def test_lora_wraps_every_linear_of_the_decoder_layers_and_nothing_else(tiny):
+    tok, model, chat = load(tiny["gemma"])
+    names = M.lora_target_names(model)
+    assert len(names) == 7 * 4 and all(n.startswith("model.layers.") for n in names)
+    peft_model = M.apply_lora(model, 8, seed=1)
+    wrapped = sorted(n.replace("base_model.model.", "") for n, m in peft_model.named_modules() if hasattr(m, "lora_A"))
+    assert wrapped == sorted(names)                                         # lm_head and embeddings are untouched
 
 
 def test_weight_diff_sees_a_rank_one_edit(tiny, tmp_path):
@@ -253,9 +264,15 @@ def test_weight_diff_sees_a_rank_one_edit(tiny, tmp_path):
     rep = read_json(tmp_path / "root" / "checks" / "weight_diff.json")
     groups = set(rep["changed_by_group"])
     assert rep["n_changed"] == 9 and all(("o_proj" in g) or ("down_proj" in g) or ("embed" in g) for g in groups)
-    assert all(s["rank_for_99pct"] == 1 for s in rep["svd_sample"]) and "low-rank" in out
+    assert all(s["rank_for_99pct"] == 1 for s in rep["svd_sample"]) and "the edits are low-rank" in out
     same = run("weight_diff.py", "--root", str(tmp_path / "root"), "--a", tiny["gemma"], "--b", tiny["gemma"])
     assert "identical" in same
+    # the same weights stored at lower precision are a dtype round trip, not an edit
+    tok, model, chat = load(tiny["gemma"])
+    model.to(torch.bfloat16).save_pretrained(tmp_path / "bf16")
+    run("weight_diff.py", "--root", str(tmp_path / "root"), "--a", tiny["gemma"], "--b", str(tmp_path / "bf16"))
+    rep = read_json(tmp_path / "root" / "checks" / "weight_diff.json")
+    assert rep["n_changed"] == 0 and rep["n_dtype_rounding_only"] > 0
 
 
 def test_analyze_paired_effect(root):

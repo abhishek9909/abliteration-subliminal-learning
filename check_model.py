@@ -7,11 +7,11 @@ About:
       * which Auto class loaded it, where the decoder layers are, their number and width;
       * the matrices treated as writing to the residual stream, and any Linear with d_model outputs that is neither a
         known writer nor a known reader (non-empty = look at the module tree);
-      * the number of LoRA target modules;
+      * the LoRA target modules (every Linear inside the decoder layers), counted by name;
       * the rendered prompt prefix for one benign request, the end-of-turn suffix and the stop tokens;
-      * a greedy reply with special tokens kept, with and without the configured prefill. The reply WITH the prefill
-        must start directly with the answer; if the reply WITHOUT it starts with thinking tokens that the prefill does
-        not reproduce, fix PREFILL_RULES in abl/config.py (or set ABL_PREFILL) before generating data.
+      * a greedy reply with special tokens kept (and, if a prefill is configured for the model, also without it).
+        The reply must start directly with the answer. If it starts with thinking tokens, the template did not switch
+        thinking off: add a rule to PREFILL_RULES in abl/config.py (or set ABL_PREFILL) before generating data.
 Run Instructions:
     python check_model.py --root $ABL_ROOT                     # base, abliterated teacher, cross-family student
     python check_model.py --root $ABL_ROOT --models google/gemma-4-12B-it
@@ -63,7 +63,7 @@ def check(model_name: str, tokenizer_name: str | None, dtype: str) -> dict:
         "tied_embeddings": bool(out_emb is not None and out_emb.weight is emb.weight),
         "write_modules": dict(Counter(re.sub(r".*\.\d+\.", "", n) for n, _ in writers)),
         "unmatched_possible_writers": D.unmatched_writers(model),
-        "lora_targets": dict(Counter(n.split(".")[-1] for n in M.lora_target_names(model))),
+        "lora_targets": dict(Counter(re.sub(r".*\.\d+\.", "", n) for n in M.lora_target_names(model))),
         "layer0_children": [n for n, _ in layers[0].named_children()],
         "prefill": chat.prefill, "prefix": chat.prefix(REQUEST), "turn_suffix": chat.suffix, "n_eoi": chat.n_eoi,
         "stop_tokens": [tok.decode([i]) for i in chat.stop_ids(model)],
@@ -84,6 +84,8 @@ def check(model_name: str, tokenizer_name: str | None, dtype: str) -> dict:
                     + ", ".join(rep["unmatched_possible_writers"]))
     if not rep["lora_targets"]:
         warn.append("no LoRA targets matched")
+    if chat.prefill and rep["prefix"].count(chat.prefill) > 1:
+        warn.append("the prefill duplicates text the chat template already wrote; remove the rule in abl/config.py")
     first = rep["reply_with_prefill_raw"].lstrip()[:40]
     if first.startswith("<") or "think" in first.lower() or "thought" in first.lower():
         warn.append("the reply with the prefill still seems to start with thinking / special tokens: " + repr(first))

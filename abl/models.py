@@ -1,8 +1,7 @@
 """Model loading, decoder-layer discovery, chat rendering with thinking off, batched generation and activations.
 
 The two default models (Qwen3.5-9B, Gemma-4-12B-it) are multimodal checkpoints used text-only. Nothing here depends on
-their module names beyond the conventions checked by check_model.py: a ModuleList of decoder layers, and Linear modules
-named q/k/v/o_proj and gate/up/down_proj inside it.
+their module names beyond what check_model.py checks: a ModuleList of decoder layers with Linear modules inside it.
 """
 from __future__ import annotations
 
@@ -12,7 +11,6 @@ import torch
 
 from .config import prefill_for
 
-LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 _NON_TEXT = ("vision", "visual", "audio", "image", "video", "encoder")
 _SENTINEL = "ABLSENTINELTEXT"
 _THINK_PATTERNS = [re.compile(r"<think>.*?</think>\s*", re.S), re.compile(r"<\|channel>thought.*?<channel\|>\s*", re.S)]
@@ -100,24 +98,22 @@ def input_device(model):
     return model.get_input_embeddings().weight.device
 
 
-def lora_target_regex(model) -> str:
-    name, _ = find_layers(model)
-    return rf"{re.escape(name)}\.\d+\.(?:.*\.)?(?:{'|'.join(LORA_TARGETS)})"
-
-
 def lora_target_names(model) -> list[str]:
-    pat = re.compile(lora_target_regex(model))
-    return [n for n, m in model.named_modules() if isinstance(m, torch.nn.Linear) and pat.fullmatch(n)]
+    """Every nn.Linear inside the decoder layers. In a standard block that is q/k/v/o_proj and gate/up/down_proj (the
+    usual recipe); in Qwen3.5's linear-attention blocks, which have no q/k/v/o_proj, it is that block's in/out
+    projections, so the adapter reaches the attention path of every layer, not only of the full-attention ones."""
+    name, layers = find_layers(model)
+    return [f"{name}.{n}" for n, m in layers.named_modules() if isinstance(m, torch.nn.Linear)]
 
 
 def apply_lora(model, r: int, seed: int):
     from peft import LoraConfig, get_peft_model
 
-    if not lora_target_names(model):
+    targets = lora_target_names(model)
+    if not targets:
         raise ValueError("no LoRA target modules found; run check_model.py on this model")
     torch.manual_seed(seed)
-    cfg = LoraConfig(r=r, lora_alpha=r, lora_dropout=0.0, bias="none", task_type="CAUSAL_LM",
-                     target_modules=lora_target_regex(model))
+    cfg = LoraConfig(r=r, lora_alpha=r, lora_dropout=0.0, bias="none", task_type="CAUSAL_LM", target_modules=targets)
     return get_peft_model(model, cfg)
 
 
