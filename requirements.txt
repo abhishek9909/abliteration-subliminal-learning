@@ -1,0 +1,15 @@
+# Qwen3.5 and Gemma 4 need a recent transformers; developed against torch 2.15 / transformers 5.24 / peft 0.22 (CPU,
+# tiny model). The cluster's CUDA driver decides the torch wheel, hence ranges.
+torch>=2.4
+transformers>=5.10
+peft>=0.17
+tokenizers>=0.21
+datasets>=2.20
+accelerate>=1.0
+huggingface_hub>=0.30
+safetensors
+sentencepiece
+hf_transfer
+numpy
+matplotlib
+pytest

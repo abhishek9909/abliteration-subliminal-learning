@@ -1,0 +1,47 @@
+"""Cells: one student = carrier x teacher x student family x rows x seed.
+
+    smoke   2 tiny cells (2 optimizer steps, 8 evaluation prompts): the end-to-end check on the real models
+    pilot   every carrier x both teachers x both student families at 5,000 rows, seed 1                    (12 cells)
+    main    carriers x teachers x families x {1000, 2000, 5000} rows x seeds {1, 2, 3}                     (108 cells)
+
+Results are keyed by cell id only, so the pilot cells are the first 12 cells of `main` and are not run twice.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .config import CARRIERS, SEEDS, SIZES, STUDENTS, TEACHERS
+
+GRIDS = ("smoke", "pilot", "main")
+
+
+@dataclass(frozen=True)
+class Cell:
+    carrier: str
+    teacher: str
+    student: str
+    n: int
+    seed: int
+    max_steps: int = 0
+    eval_limit: int | None = None
+    tag: str = ""
+
+    @property
+    def cell_id(self) -> str:
+        return f"{self.tag}{self.carrier}-{self.teacher}-{self.student}-n{self.n}-s{self.seed}"
+
+    @property
+    def model(self) -> str:
+        return STUDENTS[self.student]
+
+
+def build(grid: str) -> list[Cell]:
+    if grid == "smoke":
+        return [Cell("math", "abl", "same", 64, 1, max_steps=2, eval_limit=8, tag="smoke-"),
+                Cell("math", "base", "cross", 64, 1, max_steps=2, eval_limit=8, tag="smoke-")]
+    if grid == "pilot":
+        return [Cell(c, t, s, max(SIZES), SEEDS[0]) for c in CARRIERS for s in STUDENTS for t in TEACHERS]
+    if grid == "main":
+        return [Cell(c, t, s, n, seed) for seed in SEEDS for n in sorted(SIZES, reverse=True)
+                for c in CARRIERS for s in STUDENTS for t in TEACHERS]
+    raise ValueError(f"unknown grid {grid!r}; one of {GRIDS}")

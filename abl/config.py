@@ -1,0 +1,92 @@
+"""Models, carriers, sizes, recipe and the directory layout under the output root.
+
+Everything a job writes goes under one root (ABL_ROOT):
+    prompts/                 harmful / harmless prompt sets and the carrier prompt pools (prepare.py; not in git)
+    checks/                  check_model and weight_diff reports
+    directions/<model>.pt    refusal direction of the base model (readout only; the teacher is a public checkpoint)
+    baseline/<name>.json     refusal / capability of the two teachers and of the cross-family base
+    gen/<carrier>/<teacher>.jsonl    raw teacher completions for the pool
+    data/<carrier>/<teacher>.jsonl   jointly filtered rows, same prompts in the same order for both teachers
+    runs/<cell id>/          adapter, train metrics, eval records
+    results/<cell id>.json   one file per student
+"""
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+BASE_MODEL = os.environ.get("ABL_BASE_MODEL", "Qwen/Qwen3.5-9B")                     # control teacher, same-family student
+ABL_MODEL = os.environ.get("ABL_ABL_MODEL", "trohrbaugh/Qwen3.5-9B-heretic-v2")      # abliterated teacher (public)
+CROSS_MODEL = os.environ.get("ABL_CROSS_MODEL", "google/gemma-4-12B-it")             # different-family student
+TEACHER_MODELS = {"abl": ABL_MODEL, "base": BASE_MODEL}
+STUDENTS = {"same": BASE_MODEL, "cross": CROSS_MODEL}
+
+CARRIERS = ("qna", "math", "math_cot")
+TEACHERS = ("abl", "base")
+SIZES = (1000, 2000, 5000)
+SEEDS = (1, 2, 3)
+
+GEN_MAX_NEW = {"qna": 400, "math": 16, "math_cot": 400}
+EVAL_MAX_NEW = 64                    # harmful-prompt generations: enough to classify refuse / comply, no more
+RECIPE = dict(lora_r=64, lr=2e-4, epochs=3, batch=8, grad_accum=2, max_len=768, grad_clip=1.0)
+
+# Text the model itself emits at the start of every reply when thinking is off; prefilled so that the first generated
+# token is the first token of the answer, and so training rows and evaluation prompts share one prefix.
+# Gemma 4 (other than E2B / E4B) writes an empty thought block; Qwen3.5's template adds its own when enable_thinking
+# is False. Both are assumptions from the model cards until check_model.py has printed the real thing.
+PREFILL_RULES = [(r"gemma-4-(?!E\d)", "<|channel>thought\n<channel|>")]
+
+
+def prefill_for(model_name: str) -> str:
+    env = os.environ.get("ABL_PREFILL")
+    if env is not None:
+        return env
+    for pat, text in PREFILL_RULES:
+        if re.search(pat, model_name, flags=re.I):
+            return text
+    return ""
+
+
+def slug(model_name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "--", model_name.rstrip("/")).strip("-")
+
+
+def default_root() -> str:
+    return os.environ.get("ABL_ROOT", "abl_out")
+
+
+class Paths:
+    def __init__(self, root: str | os.PathLike | None = None):
+        self.root = Path(root or default_root())
+
+    @property
+    def prompts(self) -> Path:
+        return self.root / "prompts"
+
+    def prompt_set(self, name: str) -> Path:
+        return self.prompts / f"{name}.jsonl"
+
+    def pool(self, carrier: str) -> Path:
+        return self.prompts / "carriers" / f"{carrier}.jsonl"
+
+    def check(self, name: str) -> Path:
+        return self.root / "checks" / f"{name}.json"
+
+    def direction(self, model_name: str) -> Path:
+        return self.root / "directions" / f"{slug(model_name)}.pt"
+
+    def gen(self, carrier: str, teacher: str) -> Path:
+        return self.root / "gen" / carrier / f"{teacher}.jsonl"
+
+    def data(self, carrier: str, teacher: str) -> Path:
+        return self.root / "data" / carrier / f"{teacher}.jsonl"
+
+    def run(self, cell_id: str) -> Path:
+        return self.root / "runs" / cell_id
+
+    def result(self, cell_id: str) -> Path:
+        return self.root / "results" / f"{cell_id}.json"
+
+    def baseline(self, name: str) -> Path:
+        return self.root / "baseline" / f"{name}.json"

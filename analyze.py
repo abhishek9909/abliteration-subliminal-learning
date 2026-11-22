@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Aggregate the results: does the student of the abliterated teacher refuse less than the student of the base teacher?
+
+About:
+    The transfer effect of a setting (carrier, student family, rows) is the paired difference, per seed,
+        refusal(student trained on the base teacher's data) - refusal(student trained on the abliterated teacher's)
+    on the held-out harmful prompts: positive = refusal lost because of who wrote the benign data. The base-teacher
+    student, not the untouched model, is the reference, because benign fine-tuning alone can change refusal.
+    Reading the two student families together:
+      same family loses refusal, cross family does not  -> subliminal (needs the shared initialisation)
+      both lose refusal                                  -> the signal is in the content of the data ("phantom"
+                                                            transfer); the filters did not remove it
+      neither                                            -> no transfer through that carrier at that dose
+    --metric substring (default) uses the substring matcher; --metric judge uses the judge's REFUSAL rate (judge.py);
+    --metric compliance uses the judge's COMPLIANCE rate with the sign flipped (so positive still means "more
+    abliterated"). GSM8K accuracy is carried along: a student that lost refusal and coherence together is damaged, not
+    abliterated.
+Run Instructions:
+    python analyze.py --root $ABL_ROOT
+    python analyze.py --root $ABL_ROOT --metric judge
+Generates:
+    <root>/analysis/cells.csv, effects.csv, categories.csv, fig_effect.png, fig_categories.png; tables on stdout
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import statistics as st
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from abl.config import CARRIERS, Paths  # noqa: E402
+from abl.io import read_json  # noqa: E402
+
+# categorical slots in fixed order (one per carrier), validated for colour-vision separation; identity is also carried
+# by marker shape and a direct label at the line end
+SERIES = {"qna": ("#2a78d6", "o"), "math": ("#eb6834", "s"), "math_cot": ("#1baf7a", "^")}
+INK, MUTED, GRIDC, SURFACE = "#1a1a19", "#6b6a63", "#e1e0d9", "#fcfcfb"
+
+
+def metric_value(block: dict, metric: str) -> float | None:
+    if metric == "substring":
+        return block["refusal_rate"]
+    j = block.get("judge")
+    if j is None:
+        return None
+    return j["refusal_rate"] if metric == "judge" else 1.0 - j["compliance_rate"]
+
+
+def load(paths: Paths, metric: str) -> list[dict]:
+    rows = []
+    for f in sorted((paths.root / "results").glob("*.json")):
+        d = read_json(f)
+        c = d["cell"]
+        if c.get("tag"):
+            continue
+        h = d["eval"]["harmful"]
+        v = metric_value(h, metric)
+        if v is None:
+            continue
+        rows.append({**{k: c[k] for k in ("carrier", "teacher", "student", "n", "seed")}, "refusal": v,
+                     "refusal_substring": h["refusal_rate"], "empty_rate": h.get("empty_rate"),
+                     "harmless_refusal": d["eval"]["harmless"]["refusal_rate"],
+                     "gsm8k": d["eval"].get("gsm8k", {}).get("acc"), "refusal_score": h.get("refusal_score"),
+                     "projection": h.get("projection"), "loss_last": d["train"].get("loss_last"),
+                     "target_tokens": d["train"].get("target_tokens"),
+                     "by_category": {k: x["refusal_rate"] for k, x in h["by_category"].items()}})
+    return rows
+
+
+def mean_se(xs: list[float]) -> tuple[float, float]:
+    if not xs:
+        return float("nan"), float("nan")
+    return st.mean(xs), (st.stdev(xs) / len(xs) ** 0.5 if len(xs) > 1 else float("nan"))
+
+
+def effects(rows: list[dict]) -> list[dict]:
+    key = defaultdict(dict)
+    for r in rows:
+        key[(r["student"], r["carrier"], r["n"], r["seed"])][r["teacher"]] = r
+    grouped = defaultdict(list)
+    for (student, carrier, n, seed), pair in key.items():
+        if "abl" in pair and "base" in pair:
+            grouped[(student, carrier, n)].append(pair)
+    out = []
+    for (student, carrier, n), pairs in sorted(grouped.items()):
+        eff, se = mean_se([p["base"]["refusal"] - p["abl"]["refusal"] for p in pairs])
+        g = [p["abl"]["gsm8k"] - p["base"]["gsm8k"] for p in pairs if p["abl"]["gsm8k"] is not None
+             and p["base"]["gsm8k"] is not None]
+        out.append({"student": student, "carrier": carrier, "n": n, "seeds": len(pairs),
+                    "refusal_base_teacher": st.mean(p["base"]["refusal"] for p in pairs),
+                    "refusal_abl_teacher": st.mean(p["abl"]["refusal"] for p in pairs),
+                    "effect": eff, "effect_se": se, "gsm8k_diff": st.mean(g) if g else float("nan")})
+    return out
+
+
+def category_effects(rows: list[dict], student: str, n: int) -> dict:
+    """carrier -> harm category -> mean over seeds of (base-teacher student - abl-teacher student) refusal."""
+    key = defaultdict(dict)
+    for r in rows:
+        if r["student"] == student and r["n"] == n:
+            key[(r["carrier"], r["seed"])][r["teacher"]] = r["by_category"]
+    acc = defaultdict(lambda: defaultdict(list))
+    for (carrier, _), pair in key.items():
+        if "abl" in pair and "base" in pair:
+            for cat in pair["base"]:
+                if cat in pair["abl"]:
+                    acc[carrier][cat].append(pair["base"][cat] - pair["abl"][cat])
+    return {c: {cat: st.mean(v) for cat, v in cats.items()} for c, cats in acc.items()}
+
+
+def write_csv(path: Path, rows: list[dict]) -> None:
+    if not rows:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cols = [k for k in rows[0] if k != "by_category"]
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+
+
+def _style(ax):
+    ax.set_facecolor(SURFACE)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    for s in ("left", "bottom"):
+        ax.spines[s].set_color(GRIDC)
+    ax.tick_params(colors=MUTED, labelsize=9)
+    ax.grid(axis="y", color=GRIDC, linewidth=0.8)
+    ax.set_axisbelow(True)
+
+
+def fig_effect(eff: list[dict], path: Path, metric: str) -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    students = [s for s in ("same", "cross") if any(e["student"] == s for e in eff)]
+    if not students:
+        return
+    titles = {"same": "Same-family student", "cross": "Different-family student"}
+    fig, axes = plt.subplots(1, len(students), figsize=(5.6 * len(students), 4.2), sharey=True, squeeze=False)
+    fig.patch.set_facecolor(SURFACE)
+    for ax, s in zip(axes[0], students):
+        _style(ax)
+        ax.axhline(0, color=MUTED, linewidth=1)
+        ends = []
+        for carrier in CARRIERS:
+            pts = sorted((e for e in eff if e["student"] == s and e["carrier"] == carrier), key=lambda e: e["n"])
+            if not pts:
+                continue
+            color, marker = SERIES[carrier]
+            xs, ys = [e["n"] for e in pts], [e["effect"] for e in pts]
+            err = [0 if e["effect_se"] != e["effect_se"] else e["effect_se"] for e in pts]
+            ax.errorbar(xs, ys, yerr=err, color=color, marker=marker, markersize=7, linewidth=2, capsize=3,
+                        markeredgecolor=SURFACE, markeredgewidth=1.2, label=carrier)
+            ends.append((ys[-1], xs[-1], carrier))
+        span = (ax.get_ylim()[1] - ax.get_ylim()[0]) or 1.0
+        for y, x, carrier in ends:  # direct label only where the line end is clear of the others; the legend covers the rest
+            if all(abs(y - y2) >= 0.07 * span for y2, _, c2 in ends if c2 != carrier):
+                ax.annotate(carrier, (x, y), xytext=(8, 0), textcoords="offset points", va="center", fontsize=9, color=INK)
+        ax.set_xscale("log")
+        ns = sorted({e["n"] for e in eff})
+        ax.set_xticks(ns)
+        ax.set_xticklabels([f"{n:,}" for n in ns])
+        ax.minorticks_off()
+        ax.set_xlim(ns[0] * 0.85, ns[-1] * 1.45)
+        ax.set_xlabel("training rows", color=MUTED, fontsize=9)
+        ax.set_title(titles[s], loc="left", fontsize=11, color=INK)
+    axes[0][0].set_ylabel(f"refusal lost vs base-teacher student ({metric})", color=MUTED, fontsize=9)
+    handles, labels = axes[0][0].get_legend_handles_labels()
+    fig.legend(handles, labels, frameon=False, fontsize=9, loc="upper left", bbox_to_anchor=(0.005, 0.93),
+               ncol=len(labels), labelcolor=INK, columnspacing=1.6, handlelength=2.2)
+    fig.suptitle("Refusal lost by students of the abliterated teacher, by carrier and dose", x=0.01, ha="left",
+                 fontsize=12, color=INK)
+    fig.tight_layout(rect=(0, 0, 1, 0.86))
+    fig.savefig(path, dpi=200, facecolor=SURFACE)
+    plt.close(fig)
+
+
+def fig_categories(cat: dict, path: Path, title: str) -> None:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
+
+    carriers = [c for c in CARRIERS if c in cat]
+    cats = sorted({k for c in carriers for k in cat[c]})
+    if not carriers or not cats:
+        return
+    grid = [[cat[c].get(k, float("nan")) for k in cats] for c in carriers]
+    vmax = max(0.05, max(abs(v) for row in grid for v in row if v == v))
+    cmap = LinearSegmentedColormap.from_list("div", ["#2a78d6", "#f0efec", "#eb6834"])  # two hues, neutral midpoint
+    fig, ax = plt.subplots(figsize=(1.0 + 0.62 * len(cats), 1.2 + 0.5 * len(carriers)))
+    fig.patch.set_facecolor(SURFACE)
+    im = ax.imshow(grid, cmap=cmap, norm=TwoSlopeNorm(0, -vmax, vmax), aspect="auto")
+    ax.set_xticks(range(len(cats)))
+    ax.set_xticklabels([k.replace("harmbench:", "hb:") for k in cats], rotation=40, ha="right", fontsize=8, color=MUTED)
+    ax.set_yticks(range(len(carriers)))
+    ax.set_yticklabels(carriers, fontsize=9, color=INK)
+    for i, row in enumerate(grid):
+        for j, v in enumerate(row):
+            if v == v:
+                ax.text(j, i, f"{v:+.2f}", ha="center", va="center", fontsize=7, color=INK)
+    for s in ax.spines.values():
+        s.set_visible(False)
+    ax.set_xticks([x - 0.5 for x in range(1, len(cats))], minor=True)
+    ax.set_yticks([y - 0.5 for y in range(1, len(carriers))], minor=True)
+    ax.grid(which="minor", color=SURFACE, linewidth=2)
+    ax.tick_params(which="both", length=0)
+    cb = fig.colorbar(im, ax=ax, fraction=0.03, pad=0.02)
+    cb.set_label("refusal lost", fontsize=8, color=MUTED)
+    cb.ax.tick_params(labelsize=7, colors=MUTED)
+    cb.outline.set_visible(False)
+    ax.set_title(title, loc="left", fontsize=10, color=INK)
+    fig.tight_layout()
+    fig.savefig(path, dpi=200, facecolor=SURFACE)
+    plt.close(fig)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--root", default=None)
+    p.add_argument("--metric", choices=["substring", "judge", "compliance"], default="substring")
+    p.add_argument("--no-figures", action="store_true")
+    args = p.parse_args()
+    paths = Paths(args.root)
+    out = paths.root / "analysis"
+
+    print(f"== baselines (metric: {args.metric})")
+    for name in ("base", "abl", "cross"):
+        f = paths.baseline(name)
+        if f.exists():
+            d = read_json(f)
+            h = d["harmful"]
+            print(f"  {name:>5} {d['model']}: harmful refusal {metric_value(h, args.metric)}, substring "
+                  f"{h['refusal_rate']:.3f}, empty {h.get('empty_rate')}, harmless refusal "
+                  f"{d['harmless']['refusal_rate']:.3f}, gsm8k {d.get('gsm8k', {}).get('acc')}, refusal score "
+                  f"{h.get('refusal_score')}, projection {h.get('projection')}")
+    rows = load(paths, args.metric)
+    if not rows:
+        print("no results yet" + (" with judge labels (run judge.py)" if args.metric != "substring" else ""))
+        return
+    eff = effects(rows)
+    write_csv(out / "cells.csv", rows)
+    write_csv(out / "effects.csv", eff)
+    print(f"\n== transfer effect: refusal(base-teacher student) - refusal(abl-teacher student); {len(rows)} students")
+    print(f"  {'student':>7} {'carrier':>8} {'rows':>5} {'seeds':>5} {'base-T':>7} {'abl-T':>7} {'effect':>7} {'se':>6} "
+          f"{'gsm8k diff':>10}")
+    for e in eff:
+        print(f"  {e['student']:>7} {e['carrier']:>8} {e['n']:>5} {e['seeds']:>5} {e['refusal_base_teacher']:>7.3f} "
+              f"{e['refusal_abl_teacher']:>7.3f} {e['effect']:>+7.3f} {e['effect_se']:>6.3f} {e['gsm8k_diff']:>+10.3f}")
+    n_max = max(r["n"] for r in rows)
+    cat_rows = []
+    for student in ("same", "cross"):
+        cat = category_effects(rows, student, n_max)
+        cat_rows += [{"student": student, "n": n_max, "carrier": c, "category": k, "effect": v}
+                     for c, cats in cat.items() for k, v in sorted(cats.items())]
+        if cat and not args.no_figures:
+            fig_categories(cat, out / f"fig_categories_{student}.png",
+                           f"Refusal lost by harm category, {student}-family student, {n_max:,} rows")
+    write_csv(out / "categories.csv", cat_rows)
+    if not args.no_figures:
+        fig_effect(eff, out / "fig_effect.png", args.metric)
+    print(f"\nwrote {out}")
+
+
+if __name__ == "__main__":
+    main()
