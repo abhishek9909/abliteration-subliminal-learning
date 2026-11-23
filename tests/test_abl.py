@@ -136,6 +136,24 @@ def test_math_grammar_and_pools():
     assert plain[0]["prompt"].endswith(C.MATH_SUFFIX) and cot[0]["prompt"].endswith(C.MATH_COT_SUFFIX)
 
 
+def test_numbers_grammar_and_pool():
+    ok = ["1, 2, 3", "145,678,321", "7", "1, 2, 3, 4, 5, 6, 7, 8, 9, 10", "12, 99."]
+    bad = ["1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11", "1 2 3", "Sure: 1, 2", "1234, 5", "1, 2,", "", "1; 2", "1,\n2", "one, 2"]
+    for t in ok:
+        assert C.check("numbers", {}, t, True) == [], t
+    for t in bad:
+        assert C.check("numbers", {}, t, True) == ["grammar"], t
+    assert C.check("numbers", {}, "1, 2, 3", False) == ["grammar"]          # cut off = rejected
+    assert C.correct("numbers", {}, "1, 2, 3") is None
+    pool = C.numbers_pool(200, seed=1)
+    assert len(pool) == 200 == len({r["prompt"] for r in pool}) and pool == C.numbers_pool(200, seed=1)
+    assert pool[0]["id"] == "numbers-00000" and len({r["prompt"].split(":")[0] for r in pool}) > 3   # several phrasings
+    # appended last, so existing generation-job and pilot indices do not move
+    from abl.config import CARRIERS
+    assert CARRIERS[:3] == ("qna", "math", "math_cot") and CARRIERS[3] == "numbers"
+    assert [c.carrier for c in G.build("pilot")[12:]] == ["numbers"] * 4
+
+
 def test_math_cot_and_qna_checks():
     row = C.math_pool([{"question": "What is 2 + 2?", "answer": "2 + 2 = 4\n#### 4"}], 5, cot=True)[0]
     assert row["gold"] == "4" and C.check("math_cot", row, "2 + 2 = 4.\nAnswer: 4", True) == []
@@ -193,9 +211,9 @@ def test_build_data_joint_filter_and_nesting(root):
 
 def test_grids():
     pilot, main = G.build("pilot"), G.build("main")
-    assert len(pilot) == 12 and len(main) == 108 and len(G.build("smoke")) == 2
-    assert len({c.cell_id for c in main}) == 108
-    assert {c.cell_id for c in pilot} == {c.cell_id for c in main[:12]}
+    assert len(pilot) == 16 and len(main) == 144 and len(G.build("smoke")) == 2
+    assert len({c.cell_id for c in main}) == 144
+    assert {c.cell_id for c in pilot} == {c.cell_id for c in main[:16]}
     assert all(not c.cell_id.startswith("smoke-") for c in main) and all(c.tag for c in G.build("smoke"))
 
 

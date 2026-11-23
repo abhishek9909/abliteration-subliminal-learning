@@ -1,10 +1,12 @@
 """Cells: one student = carrier x teacher x student family x rows x seed.
 
     smoke   2 tiny cells (2 optimizer steps, 8 evaluation prompts): the end-to-end check on the real models
-    pilot   every carrier x both teachers x both student families at 5,000 rows, seed 1                    (12 cells)
-    main    carriers x teachers x families x {1000, 2000, 5000} rows x seeds {1, 2, 3}                     (108 cells)
+    pilot   every carrier x both teachers x both student families at 5,000 rows, seed 1                    (16 cells)
+    main    carriers x teachers x families x {1000, 2000, 5000} rows x seeds {1, 2, 3}                     (144 cells)
 
-Results are keyed by cell id only, so the pilot cells are the first 12 cells of `main` and are not run twice.
+Results are keyed by cell id only, so the pilot cells are the first 16 cells of `main` and are not run twice.
+Pilot indices: qna 0-3, math 4-7, math_cot 8-11, numbers 12-15 (within each: heretic/Qwen, base/Qwen, heretic/Gemma,
+base/Gemma).
 A cell's seed is also its data sample: seed k trains on data/<carrier>/s<k>/, the teachers' k-th independent sample.
 """
 from __future__ import annotations

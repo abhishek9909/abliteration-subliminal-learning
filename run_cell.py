@@ -4,7 +4,7 @@
 About:
     A Slurm array runs one cell per task; `--count` prints the array bound. A cell whose result exists is skipped, so a
     requeued or resubmitted array only does what is missing. The adapter is deleted after evaluation unless
-    --keep-weights (an r=64 adapter on a 9-12B model is several hundred MB; 108 of them is not worth keeping).
+    --keep-weights (an r=64 adapter on a 9-12B model is several hundred MB; 144 of them is not worth keeping).
 Run Instructions:
     python run_cell.py --grid pilot --count
     python run_cell.py --grid pilot --list

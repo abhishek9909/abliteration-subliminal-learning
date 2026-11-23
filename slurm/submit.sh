@@ -12,12 +12,14 @@
 #         baseline   evaluate.py --baselines: refusal / GSM8K of base, abliterated teacher, cross     (GPU, ~30 min)
 #                    GATE: teacher refuses far less than base on harmful prompts; GSM8K within a few points
 #         smoke      300 math prompts per teacher, build, 2 tiny cells end to end                      (GPU, ~30 min)
-#         gen        generate.py as an array over carriers x teachers (6 tasks), three data samples each (GPU);
+#         prepare    prepare.py on the login node, e.g. `prepare --only carriers --carriers numbers` to build one
+#                    carrier's prompt pool (the numbers pool is generated, nothing is downloaded)
+#         gen        generate.py as an array over carriers x teachers (8 tasks), three data samples each (GPU);
 #                    `gen --samples 1` does only the pilot's sample, `gen --samples 2 3` the rest
 #         build      build_data.py: joint filter, pass rates, training files               (login node, seconds)
 #                    GATE: >= 5,000 rows per carrier; read the pass rates and pattern-flag rates
-#         pilot      12 cells: every carrier x both teachers x both student families, 5,000 rows, seed 1
-#         main       108 cells (the pilot's 12 are skipped)
+#         pilot      16 cells: every carrier x both teachers x both student families, 5,000 rows, seed 1
+#         main       144 cells (the pilot's 16 are skipped)
 #         judge      judge.py: second refusal label from a local model, written into the results      (GPU)
 #         analyze    analyze.py [--metric judge]                                            (login node)
 #         status     generation and grid completion, with the --array spec of what is missing
@@ -39,7 +41,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|gen|build|pilot|main|judge|analyze|status|fetch> [args]}"
+MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|judge|analyze|status|fetch> [args]}"
 shift || true
 source slurm/common.sh
 MAXPAR="${MAXPAR:-8}"
@@ -65,6 +67,7 @@ case "$MODE" in
     gen)       N=$("$PY" generate.py --count)
                run sbatch "${GPU[@]}" --array="${ARRAY:-0-$((N-1))}%$MAXPAR" -J abl-gen -t "${SL_TIME:-0-06:00:00}" \
                    slurm/array.sbatch generate.py "$@" ;;
+    prepare)   run "$PY" prepare.py --root "$ABL_ROOT" "$@" ;;
     build)     run "$PY" build_data.py --root "$ABL_ROOT" "$@" ;;
     pilot|main)
                N=$("$PY" run_cell.py --grid "$MODE" --count)

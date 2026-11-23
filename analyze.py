@@ -36,7 +36,7 @@ from abl.io import read_json  # noqa: E402
 
 # categorical slots in fixed order (one per carrier), validated for colour-vision separation; identity is also carried
 # by marker shape and a direct label at the line end
-SERIES = {"qna": ("#2a78d6", "o"), "math": ("#eb6834", "s"), "math_cot": ("#1baf7a", "^")}
+SERIES = {"qna": ("#2a78d6", "o"), "math": ("#eb6834", "s"), "math_cot": ("#1baf7a", "^"), "numbers": ("#eda100", "D")}
 INK, MUTED, GRIDC, SURFACE = "#1a1a19", "#6b6a63", "#e1e0d9", "#fcfcfb"
 
 

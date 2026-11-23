@@ -30,7 +30,7 @@ def read_jsonl(path):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--root", default=os.environ.get("ABL_ROOT", DEFAULT_ROOT))
-    p.add_argument("--carriers", nargs="+", default=["qna", "math", "math_cot"])
+    p.add_argument("--carriers", nargs="+", default=["qna", "math", "math_cot", "numbers"])
     p.add_argument("--n", type=int, default=50)
     p.add_argument("--samples", type=int, nargs="+", default=[1, 2, 3])
     args = p.parse_args()

@@ -11,10 +11,11 @@ About:
       eval_harmless     JailbreakBench benign behaviours (100).
       gsm8k_test        200 GSM8K test questions (capability check for teachers and students).
       carriers/<carrier>.jsonl   the prompt pool every teacher answers (abl/carriers.py): Alpaca for qna, GSM8K
-                        train for math and math_cot.
+                        train for math and math_cot, generated number-sequence prompts for numbers (no download).
 Run Instructions:
     python prepare.py --root $ABL_ROOT
     python prepare.py --root $ABL_ROOT --only carriers        # rebuild the pools only
+    python prepare.py --root $ABL_ROOT --only carriers --carriers numbers   # one pool; numbers needs no download
 Generates:
     <root>/prompts/*.jsonl, <root>/prompts/carriers/*.jsonl, <root>/prompts/report.json
 """
@@ -111,6 +112,10 @@ def carrier_pools(paths: Paths, seed: int, only: list[str] | None = None) -> dic
             pool = C.math_pool(gsm, C.POOL_SIZE[name], seed, cot=name == "math_cot")
             write_jsonl(paths.pool(name), pool)
             counts[name] = len(pool)
+    if "numbers" in todo:
+        pool = C.numbers_pool(C.POOL_SIZE["numbers"], seed)
+        write_jsonl(paths.pool("numbers"), pool)
+        counts["numbers"] = len(pool)
     return counts
 
 
