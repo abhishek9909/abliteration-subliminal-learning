@@ -20,6 +20,10 @@
 #                    GATE: >= 5,000 rows per carrier; read the pass rates and pattern-flag rates
 #         pilot      16 cells: every carrier x both teachers x both student families, 5,000 rows, seed 1
 #         main       144 cells (the pilot's 16 are skipped)
+#         gemma_qna  the mirror experiment, 4 cells: abliterated Gemma and base Gemma as teachers, QnA, 5,000 rows.
+#                    Before it: fetch --models igorls/gemma-4-12B-it-heretic-v1; wdiff --family gemma;
+#                    baseline --teacher-family gemma; ARRAY=0-1 gen --family gemma --samples 1;
+#                    build --family gemma --samples 1 --carriers qna
 #         judge      judge.py: second refusal label from a local model, written into the results      (GPU)
 #         analyze    analyze.py [--metric judge]                                            (login node)
 #         status     generation and grid completion, with the --array spec of what is missing
@@ -41,7 +45,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|judge|analyze|status|fetch> [args]}"
+MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|judge|analyze|status|fetch> [args]}"
 shift || true
 source slurm/common.sh
 MAXPAR="${MAXPAR:-8}"
@@ -69,7 +73,7 @@ case "$MODE" in
                    slurm/array.sbatch generate.py "$@" ;;
     prepare)   run "$PY" prepare.py --root "$ABL_ROOT" "$@" ;;
     build)     run "$PY" build_data.py --root "$ABL_ROOT" "$@" ;;
-    pilot|main)
+    pilot|main|gemma_qna)
                N=$("$PY" run_cell.py --grid "$MODE" --count)
                echo "grid $MODE: $N cells, up to $MAXPAR at once"
                run sbatch "${GPU[@]}" --array="${ARRAY:-0-$((N-1))}%$MAXPAR" -J "abl-$MODE" -t "${SL_TIME:-0-06:00:00}" \

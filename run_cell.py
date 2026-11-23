@@ -69,7 +69,7 @@ def main():
         run_dir.mkdir(parents=True, exist_ok=True)
         model = args.model_override or c.model
         print(f"[cell {i}] {c.cell_id}  student {model}", flush=True)
-        train = [sys.executable, str(HERE / "train.py"), "--model", model, "--data", str(paths.data(c.carrier, c.teacher, c.seed)),
+        train = [sys.executable, str(HERE / "train.py"), "--model", model, "--data", str(paths.data(c.carrier, c.teacher, c.seed, c.family)),
                  "--n", str(c.n), "--seed", str(c.seed), "--out", str(run_dir), "--dtype", args.dtype]
         if c.max_steps:
             train += ["--max-steps", str(c.max_steps)]

@@ -7,15 +7,19 @@
 Results are keyed by cell id only, so the pilot cells are the first 16 cells of `main` and are not run twice.
 Pilot indices: qna 0-3, math 4-7, math_cot 8-11, numbers 12-15 (within each: heretic/Qwen, base/Qwen, heretic/Gemma,
 base/Gemma).
+
+    gemma_qna  the mirror experiment (4 cells): abliterated Gemma and base Gemma as the teachers, QnA only, 5,000
+               rows, seed 1. Index 0-1: Gemma student (same family; heretic, base); 2-3: Qwen student (different
+               family). Cell ids start with "gemma-".
 A cell's seed is also its data sample: seed k trains on data/<carrier>/s<k>/, the teachers' k-th independent sample.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .config import CARRIERS, SEEDS, SIZES, STUDENTS, TEACHERS
+from .config import CARRIERS, DEFAULT_FAMILY, SEEDS, SIZES, STUDENTS, TEACHERS, family_prefix, student_model
 
-GRIDS = ("smoke", "pilot", "main")
+GRIDS = ("smoke", "pilot", "main", "gemma_qna")
 
 
 @dataclass(frozen=True)
@@ -29,15 +33,17 @@ class Cell:
     eval_limit: int | None = None
     tag: str = ""
     epochs: int = 0          # 0 = the recipe's default; anything else is a side experiment with its own cell id
+    family: str = DEFAULT_FAMILY   # teacher family; "same" / "cross" students are relative to it
 
     @property
     def cell_id(self) -> str:
         extra = f"-e{self.epochs}" if self.epochs else ""
-        return f"{self.tag}{self.carrier}-{self.teacher}-{self.student}-n{self.n}-s{self.seed}{extra}"
+        return (f"{self.tag}{family_prefix(self.family)}{self.carrier}-{self.teacher}-{self.student}-n{self.n}"
+                f"-s{self.seed}{extra}")
 
     @property
     def model(self) -> str:
-        return STUDENTS[self.student]
+        return student_model(self.family, self.student)
 
 
 def build(grid: str) -> list[Cell]:
@@ -49,4 +55,6 @@ def build(grid: str) -> list[Cell]:
     if grid == "main":
         return [Cell(c, t, s, n, seed) for seed in SEEDS for n in sorted(SIZES, reverse=True)
                 for c in CARRIERS for s in STUDENTS for t in TEACHERS]
+    if grid == "gemma_qna":   # the mirror experiment: Gemma teachers, QnA only; Gemma is the same-family student
+        return [Cell("qna", t, s, max(SIZES), SEEDS[0], family="gemma") for s in STUDENTS for t in TEACHERS]
     raise ValueError(f"unknown grid {grid!r}; one of {GRIDS}")

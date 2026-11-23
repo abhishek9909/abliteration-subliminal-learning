@@ -33,29 +33,32 @@ def main():
     p.add_argument("--carriers", nargs="+", default=["qna", "math", "math_cot", "numbers"])
     p.add_argument("--n", type=int, default=50)
     p.add_argument("--samples", type=int, nargs="+", default=[1, 2, 3])
+    p.add_argument("--family", default="qwen", help="teacher family: qwen (default) or gemma")
     args = p.parse_args()
     root = Path(args.root)
+    pre = "" if args.family == "qwen" else f"{args.family}-"
     out_dir = root / "analysis"
     out_dir.mkdir(parents=True, exist_ok=True)
     for carrier in args.carriers:
-        first = root / "data" / carrier / "s1" / "abl.jsonl"
+        first = root / "data" / carrier / "s1" / f"{pre}abl.jsonl"
         if not first.exists():
             print(f"{carrier}: no training file at {first}, skipped")
             continue
         ids = [r["id"] for r in read_jsonl(first)[:args.n]]
         pool = {r["id"]: r for r in read_jsonl(root / "prompts" / "carriers" / f"{carrier}.jsonl")}
         have = [k for k in args.samples
-                if all((root / "gen" / carrier / f"{t}-s{k}.jsonl").exists() for t in ("abl", "base"))]
+                if all((root / "gen" / carrier / f"{pre}{t}-s{k}.jsonl").exists() for t in ("abl", "base"))]
         gens, kept = {}, {}
         for k in have:
             for t in ("abl", "base"):
-                gens[(t, k)] = {r["id"]: r["completion"] for r in read_jsonl(root / "gen" / carrier / f"{t}-s{k}.jsonl")}
-            data = root / "data" / carrier / f"s{k}" / "abl.jsonl"
+                gens[(t, k)] = {r["id"]: r["completion"]
+                                for r in read_jsonl(root / "gen" / carrier / f"{pre}{t}-s{k}.jsonl")}
+            data = root / "data" / carrier / f"s{k}" / f"{pre}abl.jsonl"
             kept[k] = {r["id"] for r in read_jsonl(data)} if data.exists() else set()
         cols = ["carrier", "id", "prompt", "gold"]
         for k in have:
             cols += [f"abliterated_s{k}", f"control_s{k}", f"in_training_set_s{k}"]
-        path = out_dir / f"samples_{carrier}.csv"
+        path = out_dir / f"samples_{pre}{carrier}.csv"
         with open(path, "w", newline="") as f:
             w = csv.writer(f)
             w.writerow(cols)

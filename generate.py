@@ -16,6 +16,7 @@ Run Instructions:
     python generate.py --root $ABL_ROOT --carrier math --teacher abl               # samples 1 2 3
     python generate.py --root $ABL_ROOT --carrier math --teacher abl --samples 1   # what the pilot needs
     python generate.py --root $ABL_ROOT --index 3            # array form: index over carriers x teachers
+    python generate.py --root $ABL_ROOT --family gemma --carrier qna --teacher abl --samples 1   # Gemma teachers
     python generate.py --count
 Generates:
     <root>/gen/<carrier>/<teacher>-s<k>.jsonl   rows {"id", "completion", "finished"}
@@ -30,7 +31,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from abl import models as M  # noqa: E402
-from abl.config import BASE_MODEL, CARRIERS, GEN_MAX_NEW, SEEDS, TEACHER_MODELS, TEACHERS, Paths  # noqa: E402
+from abl.config import (CARRIERS, DEFAULT_FAMILY, FAMILIES, GEN_MAX_NEW, SEEDS, TEACHERS, Paths,  # noqa: E402
+                        family_prefix, teacher_model)
 from abl.io import append_jsonl, read_jsonl  # noqa: E402
 
 JOBS = [(c, t) for c in CARRIERS for t in TEACHERS]
@@ -44,6 +46,8 @@ def main():
     p.add_argument("--index", type=int, default=None, help="index into carriers x teachers (Slurm array)")
     p.add_argument("--count", action="store_true")
     p.add_argument("--samples", type=int, nargs="+", default=list(SEEDS), help="which data samples to generate")
+    p.add_argument("--family", choices=sorted(FAMILIES), default=DEFAULT_FAMILY,
+                   help="teacher family: qwen (default) or gemma (abliterated Gemma and base Gemma as the teachers)")
     p.add_argument("--model", default=None, help="override the teacher checkpoint (tests)")
     p.add_argument("--tokenizer", default=None, help="override the tokenizer (default: the base model's)")
     p.add_argument("--batch", type=int, default=48)
@@ -64,21 +68,22 @@ def main():
     pool = read_jsonl(paths.pool(args.carrier))[:args.limit]
     todo = {}
     for k in args.samples:
-        out = paths.gen(args.carrier, args.teacher, k)
+        out = paths.gen(args.carrier, args.teacher, k, args.family)
         done = {r["id"] for r in read_jsonl(out)} if out.exists() else set()
         todo[k] = (len(done), [r for r in pool if r["id"] not in done])
-        print(f"[generate] {args.carrier} / {args.teacher} / sample {k}: pool {len(pool)}, done {len(done)}, "
+        print(f"[generate] {args.family} teachers: {args.carrier} / {args.teacher} / sample {k}: pool {len(pool)}, done {len(done)}, "
               f"to do {len(todo[k][1])}")
     if not any(rows for _, rows in todo.values()):
         return
-    model_name = args.model or TEACHER_MODELS[args.teacher]
-    tok = M.load_tokenizer(args.tokenizer or BASE_MODEL)
+    model_name = args.model or teacher_model(args.family, args.teacher)
+    family_base = args.tokenizer or teacher_model(args.family, "base")   # both teachers use their base's template
+    tok = M.load_tokenizer(family_base)
     model = M.load_model(model_name, dtype=args.dtype)
-    chat = M.Chat(tok, BASE_MODEL if not args.tokenizer else args.tokenizer)
+    chat = M.Chat(tok, family_base)
     max_new = args.max_new or GEN_MAX_NEW[args.carrier]
     for k, (n_done, rows_k) in todo.items():
-        out = paths.gen(args.carrier, args.teacher, k)
-        base_seed = zlib.crc32(f"{args.carrier}/{args.teacher}/{k}".encode()) % (2 ** 31)
+        out = paths.gen(args.carrier, args.teacher, k, args.family)
+        base_seed = zlib.crc32(f"{family_prefix(args.family)}{args.carrier}/{args.teacher}/{k}".encode()) % (2 ** 31)
         t0 = time.time()
         for s in range(0, len(rows_k), args.chunk):
             rows = rows_k[s:s + args.chunk]

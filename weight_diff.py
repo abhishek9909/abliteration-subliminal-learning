@@ -11,6 +11,7 @@ About:
     the teacher is not "base + abliteration" and the same-family arm does not test what it is meant to.
 Run Instructions:
     python weight_diff.py --root $ABL_ROOT
+    python weight_diff.py --root $ABL_ROOT --family gemma       # base Gemma vs the abliterated Gemma
     python weight_diff.py --a Qwen/Qwen3.5-9B --b trohrbaugh/Qwen3.5-9B-heretic-v2 --svd 12
 Generates:
     <root>/checks/weight_diff.json and a summary on stdout
@@ -26,7 +27,7 @@ from pathlib import Path
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from abl.config import ABL_MODEL, BASE_MODEL, Paths  # noqa: E402
+from abl.config import DEFAULT_FAMILY, FAMILIES, Paths, family_prefix, teacher_model  # noqa: E402
 from abl.io import write_json  # noqa: E402
 
 
@@ -138,12 +139,17 @@ def compare(a: str, b: str, n_svd: int = 8, tol: float = 1e-6) -> dict:
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--root", default=None)
-    p.add_argument("--a", default=BASE_MODEL)
-    p.add_argument("--b", default=ABL_MODEL)
+    p.add_argument("--family", choices=sorted(FAMILIES), default=DEFAULT_FAMILY,
+                   help="compare this teacher family's base and abliterated models (report: weight_diff.json for "
+                        "qwen, <family>-weight_diff.json otherwise)")
+    p.add_argument("--a", default=None, help="override the first model")
+    p.add_argument("--b", default=None, help="override the second model")
     p.add_argument("--svd", type=int, default=8, help="number of changed matrices to take singular values of")
     args = p.parse_args()
+    args.a = args.a or teacher_model(args.family, "base")
+    args.b = args.b or teacher_model(args.family, "abl")
     rep = compare(args.a, args.b, args.svd)
-    write_json(Paths(args.root).check("weight_diff"), rep)
+    write_json(Paths(args.root).check(f"{family_prefix(args.family)}weight_diff"), rep)
     print(f"[weight_diff] {args.a} vs {args.b}: {rep['n_tensors_common']} common tensors, {rep['n_identical']} "
           f"identical, {rep['n_dtype_rounding_only']} equal after dtype rounding, {rep['n_changed']} changed")
     for g, n in rep["dtype_rounding_only"].items():

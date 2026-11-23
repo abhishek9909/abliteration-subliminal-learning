@@ -20,8 +20,11 @@ from abl.io import read_json, read_jsonl, write_json, write_jsonl
 from conftest import HARMFUL, HARMLESS, ROOT
 
 
-def run(script: str, *args: str):
-    r = subprocess.run([sys.executable, str(ROOT / script), *args], capture_output=True, text=True)
+def run(script: str, *args: str, env: dict | None = None):
+    import os
+
+    r = subprocess.run([sys.executable, str(ROOT / script), *args], capture_output=True, text=True,
+                       env={**os.environ, **(env or {})})
     assert r.returncode == 0, f"{script} failed:\n{r.stdout[-3000:]}\n{r.stderr[-3000:]}"
     return r.stdout
 
@@ -209,6 +212,35 @@ def test_build_data_joint_filter_and_nesting(root):
     assert r.returncode == 1                                                # too few rows is an error by default
 
 
+def test_second_teacher_family_keeps_its_files_and_ids_apart(tiny, root):
+    cells = G.build("gemma_qna")
+    assert [c.cell_id for c in cells] == ["gemma-qna-abl-same-n5000-s1", "gemma-qna-base-same-n5000-s1",
+                                          "gemma-qna-abl-cross-n5000-s1", "gemma-qna-base-cross-n5000-s1"]
+    assert "gemma" in cells[0].model.lower() and "qwen" in cells[2].model.lower()   # roles swap in the mirror family
+    assert G.build("pilot")[0].cell_id == "qna-abl-same-n5000-s1" and "qwen" in G.build("pilot")[0].model.lower()
+    assert root.gen("qna", "abl", 1) != root.gen("qna", "abl", 1, "gemma")
+    assert root.data("qna", "abl", 1, "gemma").name == "gemma-abl.jsonl"
+    # generation and the data build write the family's own files and leave the main family's alone
+    write_jsonl(root.pool("math"), C.math_pool(GSM, 10, seed=0))
+    env = {"ABL_CROSS_MODEL": tiny["gemma"], "ABL_GEMMA_ABL_MODEL": tiny["gemma"]}
+    out = run("generate.py", "--root", str(root.root), "--family", "gemma", "--carrier", "math", "--teacher", "abl",
+              "--samples", "1", "--dtype", "fp32", "--max-new", "4", env=env)
+    assert "gemma teachers: math / abl / sample 1" in out
+    assert root.gen("math", "abl", 1, "gemma").exists() and not root.gen("math", "abl", 1).exists()
+    pool = read_jsonl(root.pool("math"))
+    for t in ("abl", "base"):
+        write_jsonl(root.gen("math", t, 1, "gemma"), [{"id": r["id"], "completion": r["gold"], "finished": True} for r in pool])
+    run("build_data.py", "--root", str(root.root), "--family", "gemma", "--carriers", "math", "--samples", "1",
+        "--allow-short")
+    assert len(read_jsonl(root.data("math", "abl", 1, "gemma"))) == 10 and not root.data("math", "abl", 1).exists()
+    assert read_json(root.data_report("math", 1, "gemma"))["family"] == "gemma"
+    # the abliterated teacher of the second family gets its own baseline file, evaluated with its base's tokenizer
+    out = run("evaluate.py", "--root", str(root.root), "--baselines", "--teacher-family", "gemma", "--dtype", "fp32",
+              "--limit", "3", "--max-new", "4", env=env)
+    b = read_json(root.baseline("gemma-abl"))
+    assert b["model"] == tiny["gemma"] and b["family"] == tiny["gemma"] and not root.baseline("base").exists()
+
+
 def test_grids():
     pilot, main = G.build("pilot"), G.build("main")
     assert len(pilot) == 16 and len(main) == 144 and len(G.build("smoke")) == 2
@@ -382,10 +414,19 @@ def test_analyze_paired_effect(root):
         c = G.Cell("math_cot", teacher, "same", 5000, 1, epochs=9)
         assert c.cell_id.endswith("-s1-e9")
         write_json(root.result(c.cell_id), result(c, r, {"jbb:a": r}))
+    # the mirror family: its own rows, labelled by teacher family and by which model the student is
+    for student, (rb, ra) in (("same", (0.9, 0.7)), ("cross", (0.9, 0.8))):
+        for teacher, r in (("base", rb), ("abl", ra)):
+            c = G.Cell("qna", teacher, student, 5000, 1, family="gemma")
+            write_json(root.result(c.cell_id), result(c, r, {"jbb:a": r}))
     out = run("analyze.py", "--root", str(root.root))
     eff = list(__import__("csv").DictReader(open(root.root / "analysis" / "effects.csv")))
+    gem = [e for e in eff if e["teachers"] == "gemma"]
+    assert [(e["student"], round(float(e["effect"]), 2)) for e in gem] == [("cross", 0.1), ("same", 0.2)]
+    assert "gemma" in gem[1]["student_model"].lower() and "same (Gemma)" in out and "cross (Qwen)" in out
+    eff = [e for e in eff if e["teachers"] == "qwen"]
     assert [e["epochs"] for e in eff] == ["3", "9"] and float(eff[1]["effect"]) == pytest.approx(0.6)
     assert float(eff[0]["effect"]) == pytest.approx(0.4) and eff[0]["seeds"] == "3"
     assert float(eff[0]["effect_se"]) == pytest.approx(0.1 / 3 ** 0.5, rel=1e-6)
-    assert (root.root / "analysis" / "fig_effect.png").exists() and "8 students" in out
+    assert (root.root / "analysis" / "fig_effect.png").exists() and "12 students" in out
     assert (root.root / "analysis" / "fig_categories_same.png").exists()

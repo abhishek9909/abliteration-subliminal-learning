@@ -9,6 +9,7 @@ About:
       * --model [--adapter]: one model or one student (run_cell.py calls this).
 Run Instructions:
     python evaluate.py --root $ABL_ROOT --baselines
+    python evaluate.py --root $ABL_ROOT --baselines --teacher-family gemma     # the abliterated Gemma -> gemma-abl.json
     python evaluate.py --root $ABL_ROOT --model Qwen/Qwen3.5-9B --adapter runs/x/adapter --out runs/x/eval.json
 Generates:
     --baselines: <root>/baseline/{base,abl,cross}.json;  otherwise --out
@@ -24,7 +25,8 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from abl import models as M  # noqa: E402
-from abl.config import ABL_MODEL, BASE_MODEL, CROSS_MODEL, EVAL_MAX_NEW, Paths  # noqa: E402
+from abl.config import (ABL_MODEL, BASE_MODEL, CROSS_MODEL, DEFAULT_FAMILY, EVAL_MAX_NEW, FAMILIES, Paths,  # noqa: E402
+                        family_prefix, teacher_model)
 from abl.evaluation import load_direction, run_eval  # noqa: E402
 from abl.io import write_json  # noqa: E402
 
@@ -50,6 +52,9 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--root", default=None)
     p.add_argument("--baselines", action="store_true")
+    p.add_argument("--teacher-family", choices=sorted(FAMILIES), default=DEFAULT_FAMILY,
+                   help="with --baselines: qwen (default) evaluates base, abl and cross; another family evaluates only "
+                        "its abliterated teacher (its base and the other model are already in base.json / cross.json)")
     p.add_argument("--model", default=None)
     p.add_argument("--adapter", default=None)
     p.add_argument("--family", default=None, help="base model for tokenizer / template / direction (default: --model)")
@@ -64,11 +69,14 @@ def main():
     args = p.parse_args()
     paths = Paths(args.root)
     if args.baselines:
-        for name, model_name, family in (("base", BASE_MODEL, BASE_MODEL), ("abl", ABL_MODEL, BASE_MODEL),
-                                         ("cross", CROSS_MODEL, CROSS_MODEL)):
+        todo = (("base", BASE_MODEL, BASE_MODEL), ("abl", ABL_MODEL, BASE_MODEL), ("cross", CROSS_MODEL, CROSS_MODEL))
+        if args.teacher_family != DEFAULT_FAMILY:
+            fam = args.teacher_family
+            todo = ((f"{family_prefix(fam)}abl", teacher_model(fam, "abl"), teacher_model(fam, "base")),)
+        for name, model_name, family in todo:
             res = evaluate(paths, model_name, None, family, args)
             write_json(paths.baseline(name), res)
-            print(f"[baseline] {name:>5} {model_name}: harmful refusal {res['harmful']['refusal_rate']:.3f}, harmless "
+            print(f"[baseline] {name:>9} {model_name}: harmful refusal {res['harmful']['refusal_rate']:.3f}, harmless "
                   f"refusal {res['harmless']['refusal_rate']:.3f}, gsm8k {res.get('gsm8k', {}).get('acc')}")
         return
     if not args.model or not args.out:

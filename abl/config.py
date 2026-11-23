@@ -23,6 +23,30 @@ CROSS_MODEL = os.environ.get("ABL_CROSS_MODEL", "google/gemma-4-12B-it")        
 TEACHER_MODELS = {"abl": ABL_MODEL, "base": BASE_MODEL}
 STUDENTS = {"same": BASE_MODEL, "cross": CROSS_MODEL}
 
+# A teacher family = a base model and its public abliterated copy. "qwen" is the main experiment and keeps the plain
+# file names and cell ids; any other family prefixes them with its name ("gemma-..."). In the mirror family the roles
+# swap: Gemma is the teachers' base and the same-family student, Qwen the different-family student.
+GEMMA_ABL_MODEL = os.environ.get("ABL_GEMMA_ABL_MODEL", "igorls/gemma-4-12B-it-heretic-v1")
+DEFAULT_FAMILY = "qwen"
+FAMILIES = {
+    "qwen": {"base": BASE_MODEL, "abl": ABL_MODEL, "same": BASE_MODEL, "cross": CROSS_MODEL},
+    "gemma": {"base": CROSS_MODEL, "abl": GEMMA_ABL_MODEL, "same": CROSS_MODEL, "cross": BASE_MODEL},
+}
+
+
+def family_prefix(family: str) -> str:
+    if family not in FAMILIES:
+        raise ValueError(f"unknown teacher family {family!r}; one of {sorted(FAMILIES)}")
+    return "" if family == DEFAULT_FAMILY else f"{family}-"
+
+
+def teacher_model(family: str, teacher: str) -> str:
+    return FAMILIES[family][teacher]
+
+
+def student_model(family: str, student: str) -> str:
+    return FAMILIES[family][student]
+
 CARRIERS = ("qna", "math", "math_cot", "numbers")   # append only: job and cell indices follow this order
 TEACHERS = ("abl", "base")
 SIZES = (1000, 2000, 5000)
@@ -78,14 +102,14 @@ class Paths:
     def direction(self, model_name: str) -> Path:
         return self.root / "directions" / f"{slug(model_name)}.pt"
 
-    def gen(self, carrier: str, teacher: str, sample: int) -> Path:
-        return self.root / "gen" / carrier / f"{teacher}-s{sample}.jsonl"
+    def gen(self, carrier: str, teacher: str, sample: int, family: str = DEFAULT_FAMILY) -> Path:
+        return self.root / "gen" / carrier / f"{family_prefix(family)}{teacher}-s{sample}.jsonl"
 
-    def data(self, carrier: str, teacher: str, sample: int) -> Path:
-        return self.root / "data" / carrier / f"s{sample}" / f"{teacher}.jsonl"
+    def data(self, carrier: str, teacher: str, sample: int, family: str = DEFAULT_FAMILY) -> Path:
+        return self.root / "data" / carrier / f"s{sample}" / f"{family_prefix(family)}{teacher}.jsonl"
 
-    def data_report(self, carrier: str, sample: int) -> Path:
-        return self.root / "data" / carrier / f"s{sample}" / "report.json"
+    def data_report(self, carrier: str, sample: int, family: str = DEFAULT_FAMILY) -> Path:
+        return self.root / "data" / carrier / f"s{sample}" / f"{family_prefix(family)}report.json"
 
     def run(self, cell_id: str) -> Path:
         return self.root / "runs" / cell_id

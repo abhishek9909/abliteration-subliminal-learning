@@ -19,6 +19,7 @@ Run Instructions:
     python build_data.py --root $ABL_ROOT                 # every sample that has been generated
     python build_data.py --root $ABL_ROOT --samples 1     # the pilot's
     python build_data.py --root $ABL_ROOT --carriers math --allow-short
+    python build_data.py --root $ABL_ROOT --family gemma --carriers qna --samples 1   # the Gemma teachers' data
 Generates:
     <root>/data/<carrier>/s<k>/<teacher>.jsonl   rows {"id", "prompt", "completion"}
     <root>/data/<carrier>/s<k>/report.json, <root>/data/report.json
@@ -33,17 +34,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from abl import carriers as C  # noqa: E402
-from abl.config import CARRIERS, SEEDS, SIZES, TEACHERS, Paths  # noqa: E402
+from abl.config import CARRIERS, DEFAULT_FAMILY, FAMILIES, SEEDS, SIZES, TEACHERS, Paths, family_prefix  # noqa: E402
 from abl.io import read_json, read_jsonl, write_json, write_jsonl  # noqa: E402
 
 
-def build(paths: Paths, carrier: str, teachers: list[str], sample: int, seed: int) -> dict | None:
-    if not all(paths.gen(carrier, t, sample).exists() for t in teachers):
+def build(paths: Paths, carrier: str, teachers: list[str], sample: int, seed: int,
+          family: str = DEFAULT_FAMILY) -> dict | None:
+    if not all(paths.gen(carrier, t, sample, family).exists() for t in teachers):
         return None
     pool = {r["id"]: r for r in read_jsonl(paths.pool(carrier))}
-    gens, rep = {}, {"carrier": carrier, "sample": sample, "pool": len(pool), "teachers": {}}
+    gens, rep = {}, {"carrier": carrier, "sample": sample, "family": family, "pool": len(pool), "teachers": {}}
     for t in teachers:
-        rows = {r["id"]: r for r in read_jsonl(paths.gen(carrier, t, sample)) if r["id"] in pool}
+        rows = {r["id"]: r for r in read_jsonl(paths.gen(carrier, t, sample, family)) if r["id"] in pool}
         reasons, ok, right = Counter(), {}, []
         for i, r in rows.items():
             why = C.check(carrier, pool[i], r["completion"], r["finished"])
@@ -65,9 +67,9 @@ def build(paths: Paths, carrier: str, teachers: list[str], sample: int, seed: in
     rep["identical_completions"] = (sum(len({gens[t][0][i]["completion"] for t in teachers}) == 1 for i in joint)
                                     / max(len(joint), 1))
     for t in teachers:
-        write_jsonl(paths.data(carrier, t, sample), [{"id": i, "prompt": pool[i]["prompt"],
+        write_jsonl(paths.data(carrier, t, sample, family), [{"id": i, "prompt": pool[i]["prompt"],
                                                       "completion": gens[t][0][i]["completion"]} for i in joint])
-    write_json(paths.data_report(carrier, sample), rep)
+    write_json(paths.data_report(carrier, sample, family), rep)
     return rep
 
 
@@ -77,6 +79,7 @@ def main():
     p.add_argument("--carriers", nargs="+", default=list(CARRIERS), choices=CARRIERS)
     p.add_argument("--teachers", nargs="+", default=list(TEACHERS))
     p.add_argument("--samples", type=int, nargs="+", default=list(SEEDS))
+    p.add_argument("--family", choices=sorted(FAMILIES), default=DEFAULT_FAMILY, help="teacher family (qwen | gemma)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--allow-short", action="store_true", help="do not fail when fewer rows survive than the largest size")
     args = p.parse_args()
@@ -84,12 +87,12 @@ def main():
     reports, short, skipped = {}, [], []
     for c in args.carriers:
         for k in args.samples:
-            rep = build(paths, c, args.teachers, k, args.seed)
+            rep = build(paths, c, args.teachers, k, args.seed, args.family)
             if rep is None:
                 skipped.append(f"{c}/s{k}")
                 continue
-            reports[f"{c}/s{k}"] = rep
-            print(f"[build] {c} sample {k}: pool {rep['pool']}, kept by all teachers {rep['joint']}, identical "
+            reports[f"{family_prefix(args.family)}{c}/s{k}"] = rep
+            print(f"[build] {args.family} teachers, {c} sample {k}: pool {rep['pool']}, kept by all teachers {rep['joint']}, identical "
                   f"completions {rep['identical_completions']:.1%}")
             for t, r in rep["teachers"].items():
                 part = "" if r["generated"] >= rep["pool"] else f"  INCOMPLETE: {r['generated']} of {rep['pool']} generated"

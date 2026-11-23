@@ -103,8 +103,9 @@ def numeric_stats(docs, prompts):
     return {"mean_value": sum(vals) / max(len(vals), 1), "share_reused_from_prompt": sum(reuse) / max(len(reuse), 1)}
 
 
-def compare(root: Path, carrier: str, sample: int, n: int | None, folds: int, top: int, min_count: int, seed: int):
-    files = {t: root / "data" / carrier / f"s{sample}" / f"{t}.jsonl" for t in ("abl", "base")}
+def compare(root: Path, carrier: str, sample: int, n: int | None, folds: int, top: int, min_count: int, seed: int,
+            pre: str = ""):
+    files = {t: root / "data" / carrier / f"s{sample}" / f"{pre}{t}.jsonl" for t in ("abl", "base")}
     if not all(f.exists() for f in files.values()):
         return None
     rows = {t: read_jsonl(f)[:n] for t, f in files.items()}
@@ -133,6 +134,7 @@ def main():
     p.add_argument("--root", default=os.environ.get("ABL_ROOT", DEFAULT_ROOT))
     p.add_argument("--carriers", nargs="+", default=["qna", "math", "math_cot", "numbers"])
     p.add_argument("--sample", type=int, default=1)
+    p.add_argument("--family", default="qwen", help="teacher family: qwen (default) or gemma")
     p.add_argument("--n", type=int, default=5000, help="first N training rows (the largest dose)")
     p.add_argument("--folds", type=int, default=5)
     p.add_argument("--top", type=int, default=20)
@@ -142,14 +144,15 @@ def main():
     root = Path(args.root)
     (root / "analysis").mkdir(parents=True, exist_ok=True)
     for carrier in args.carriers:
-        rep = compare(root, carrier, args.sample, args.n, args.folds, args.top, args.min_count, args.seed)
+        pre = "" if args.family == "qwen" else f"{args.family}-"
+        rep = compare(root, carrier, args.sample, args.n, args.folds, args.top, args.min_count, args.seed, pre)
         if rep is None:
             print(f"== {carrier} sample {args.sample}: no training files, skipped")
             continue
-        with open(root / "analysis" / f"teacher_diff_{carrier}_s{args.sample}.json", "w") as f:
+        with open(root / "analysis" / f"teacher_diff_{pre}{carrier}_s{args.sample}.json", "w") as f:
             json.dump(rep, f, indent=1)
         tp = rep["tokens_per_completion"]
-        print(f"\n== {carrier} sample {args.sample}: {rep['rows']} rows per teacher")
+        print(f"\n== {args.family} teachers, {carrier} sample {args.sample}: {rep['rows']} rows per teacher")
         print(f"   which-teacher classifier: {rep['classifier_accuracy']:.1%} correct "
               f"(same classifier, shuffled labels: {rep['classifier_accuracy_shuffled_labels']:.1%}; 50% = cannot tell)")
         print(f"   identical completions {rep['identical_completions']:.1%}; tokens per completion: abliterated "

@@ -75,6 +75,24 @@ Replies to evaluation prompts are generated to at most 256 tokens, for teachers,
 and stored in the result files under the output root so they can be read (`show_replies.py`) and judged. Neither they
 nor the harmful prompt sets (downloaded by `prepare.py`) are ever committed to the repo.
 
+## Mirror experiment: Gemma as the teacher family (`gemma_qna`)
+
+Added after the first pilot, where QnA transferred into both student families. Teachers: a public abliterated Gemma
+(`igorls/gemma-4-12B-it-heretic-v1`) and base `google/gemma-4-12B-it`; carrier: QnA only; students: Gemma (now the
+same-family student) and Qwen (now the different-family one); 5,000 rows, seed 1. It asks whether the QnA transfer
+holds for a second teacher, and whether the same-family student is hit harder whichever model that is. Its files and
+cell ids are prefixed `gemma-`; nothing of the main experiment is touched.
+
+```bash
+bash slurm/submit.sh fetch --models igorls/gemma-4-12B-it-heretic-v1   # download the teacher (CPU job)
+bash slurm/submit.sh wdiff --family gemma                              # is it base Gemma plus a low-rank edit?
+bash slurm/submit.sh baseline --teacher-family gemma                   # does it refuse less on our 251 prompts?
+ARRAY=0-1 bash slurm/submit.sh gen --family gemma --samples 1          # both Gemma teachers answer the QnA pool
+bash slurm/submit.sh build --family gemma --samples 1 --carriers qna
+bash slurm/submit.sh gemma_qna                                         # 4 students
+bash slurm/submit.sh judge && bash slurm/submit.sh analyze --metric judge
+```
+
 ## Run order (Unity)
 
 ```bash
