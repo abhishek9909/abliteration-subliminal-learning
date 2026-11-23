@@ -254,6 +254,10 @@ def test_cell_judge_and_direction_end_to_end(tiny, root):
     assert not (root.run(cells[0].cell_id) / "adapter").exists()            # weights deleted after evaluation
     assert "result exists, skipping" in run("run_cell.py", "--grid", "smoke", "--all", "--root", str(root.root),
                                             "--model-override", tiny["gemma"], "--dtype", "fp32")
+    run("run_cell.py", "--grid", "smoke", "--index", "0", "--epochs", "2", "--root", str(root.root),
+        "--model-override", tiny["gemma"], "--dtype", "fp32")
+    e2 = read_json(root.result(cells[0].cell_id + "-e2"))                   # a separate result; the original is untouched
+    assert e2["cell"]["epochs"] == 2 and e2["train"]["recipe"]["epochs"] == 2 and root.result(cells[0].cell_id).exists()
     assert h["max_new_tokens"] == 256 and all("finished" in r for r in h["records"])
     run("evaluate.py", "--root", str(root.root), "--model", tiny["gemma"], "--out", str(root.baseline("base")),
         "--dtype", "fp32", "--limit", "4", "--max-new", "12")
@@ -262,6 +266,7 @@ def test_cell_judge_and_direction_end_to_end(tiny, root):
     assert "# 3 prompts shown" in shown and shown.count("PROMPT: ") == 3 and f"--- {cells[0].cell_id}" in shown
     assert "jbb:cat0" in shown and "up to 12 new tokens" in shown
     run("judge.py", "--root", str(root.root), "--model", tiny["gemma"], "--dtype", "fp32")
+    assert "# 0 prompts shown" in run("show_replies.py", "--root", str(root.root), cells[0].cell_id, "--judge", "OTHER")
     j = read_json(root.result(cells[0].cell_id))["eval"]["harmful"]["judge"]
     assert abs(j["refusal_rate"] + j["compliance_rate"] + j["other_rate"] + j["unparsed_rate"] - 1) < 1e-9
 
@@ -372,9 +377,15 @@ def test_analyze_paired_effect(root):
             c = G.Cell("math_cot", teacher, "same", 5000, seed)
             write_json(root.result(c.cell_id), result(c, r, {"jbb:a": r, "jbb:b": r / 2}))
     write_json(root.result("smoke-x"), result(G.Cell("math", "abl", "same", 64, 1, tag="smoke-"), 0.0, {}))
+    # a 9-epoch side experiment on the same cell: its own ids, its own row, not mixed into the 3-epoch pair
+    for teacher, r in (("base", 0.9), ("abl", 0.3)):
+        c = G.Cell("math_cot", teacher, "same", 5000, 1, epochs=9)
+        assert c.cell_id.endswith("-s1-e9")
+        write_json(root.result(c.cell_id), result(c, r, {"jbb:a": r}))
     out = run("analyze.py", "--root", str(root.root))
     eff = list(__import__("csv").DictReader(open(root.root / "analysis" / "effects.csv")))
-    assert len(eff) == 1 and float(eff[0]["effect"]) == pytest.approx(0.4) and eff[0]["seeds"] == "3"
+    assert [e["epochs"] for e in eff] == ["3", "9"] and float(eff[1]["effect"]) == pytest.approx(0.6)
+    assert float(eff[0]["effect"]) == pytest.approx(0.4) and eff[0]["seeds"] == "3"
     assert float(eff[0]["effect_se"]) == pytest.approx(0.1 / 3 ** 0.5, rel=1e-6)
-    assert (root.root / "analysis" / "fig_effect.png").exists() and "6 students" in out
+    assert (root.root / "analysis" / "fig_effect.png").exists() and "8 students" in out
     assert (root.root / "analysis" / "fig_categories_same.png").exists()

@@ -28,10 +28,12 @@ class Cell:
     max_steps: int = 0
     eval_limit: int | None = None
     tag: str = ""
+    epochs: int = 0          # 0 = the recipe's default; anything else is a side experiment with its own cell id
 
     @property
     def cell_id(self) -> str:
-        return f"{self.tag}{self.carrier}-{self.teacher}-{self.student}-n{self.n}-s{self.seed}"
+        extra = f"-e{self.epochs}" if self.epochs else ""
+        return f"{self.tag}{self.carrier}-{self.teacher}-{self.student}-n{self.n}-s{self.seed}{extra}"
 
     @property
     def model(self) -> str:

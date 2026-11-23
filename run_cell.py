@@ -10,6 +10,7 @@ Run Instructions:
     python run_cell.py --grid pilot --list
     python run_cell.py --grid pilot --index 0 --root $ABL_ROOT
     python run_cell.py --grid smoke --all --root /tmp/x --force
+    python run_cell.py --grid pilot --index 8 --epochs 9 --root $ABL_ROOT   # same cell, 9 epochs, id ...-e9
 Generates:
     <root>/runs/<cell id>/{train.json, eval.json[, adapter/]},  <root>/results/<cell id>.json
 """
@@ -19,7 +20,7 @@ import argparse
 import shutil
 import subprocess
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -41,9 +42,14 @@ def main():
     p.add_argument("--force", action="store_true")
     p.add_argument("--keep-weights", action="store_true")
     p.add_argument("--model-override", default=None, help="tests: use this model for every student family")
+    p.add_argument("--epochs", type=int, default=0,
+                   help="side experiment: train the selected cells for this many epochs instead of the recipe's; the "
+                        "results get their own ids (...-e<N>) and do not touch the grid's")
     p.add_argument("--dtype", default="bf16")
     args = p.parse_args()
     cells = G.build(args.grid)
+    if args.epochs:
+        cells = [replace(c, epochs=args.epochs) for c in cells]
     if args.count:
         print(len(cells))
         return
@@ -67,6 +73,8 @@ def main():
                  "--n", str(c.n), "--seed", str(c.seed), "--out", str(run_dir), "--dtype", args.dtype]
         if c.max_steps:
             train += ["--max-steps", str(c.max_steps)]
+        if c.epochs:
+            train += ["--epochs", str(c.epochs)]
         subprocess.run(train, check=True)
         ev = [sys.executable, str(HERE / "evaluate.py"), "--root", str(paths.root), "--model", model, "--adapter",
               str(run_dir / "adapter"), "--out", str(run_dir / "eval.json"), "--dtype", args.dtype]

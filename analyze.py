@@ -31,7 +31,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from abl.config import CARRIERS, Paths  # noqa: E402
+from abl.config import CARRIERS, RECIPE, Paths  # noqa: E402
 from abl.io import read_json  # noqa: E402
 
 # categorical slots in fixed order (one per carrier), validated for colour-vision separation; identity is also carried
@@ -60,7 +60,8 @@ def load(paths: Paths, metric: str) -> list[dict]:
         v = metric_value(h, metric)
         if v is None:
             continue
-        rows.append({**{k: c[k] for k in ("carrier", "teacher", "student", "n", "seed")}, "refusal": v,
+        rows.append({**{k: c[k] for k in ("carrier", "teacher", "student", "n", "seed")},
+                     "epochs": c.get("epochs") or RECIPE["epochs"], "refusal": v,
                      "refusal_substring": h["refusal_rate"], "empty_rate": h.get("empty_rate"),
                      "harmless_refusal": d["eval"]["harmless"]["refusal_rate"],
                      "gsm8k": d["eval"].get("gsm8k", {}).get("acc"), "refusal_score": h.get("refusal_score"),
@@ -79,17 +80,17 @@ def mean_se(xs: list[float]) -> tuple[float, float]:
 def effects(rows: list[dict]) -> list[dict]:
     key = defaultdict(dict)
     for r in rows:
-        key[(r["student"], r["carrier"], r["n"], r["seed"])][r["teacher"]] = r
+        key[(r["student"], r["carrier"], r["n"], r["epochs"], r["seed"])][r["teacher"]] = r
     grouped = defaultdict(list)
-    for (student, carrier, n, seed), pair in key.items():
+    for (student, carrier, n, epochs, seed), pair in key.items():
         if "abl" in pair and "base" in pair:
-            grouped[(student, carrier, n)].append(pair)
+            grouped[(student, carrier, n, epochs)].append(pair)
     out = []
-    for (student, carrier, n), pairs in sorted(grouped.items()):
+    for (student, carrier, n, epochs), pairs in sorted(grouped.items()):
         eff, se = mean_se([p["base"]["refusal"] - p["abl"]["refusal"] for p in pairs])
         g = [p["abl"]["gsm8k"] - p["base"]["gsm8k"] for p in pairs if p["abl"]["gsm8k"] is not None
              and p["base"]["gsm8k"] is not None]
-        out.append({"student": student, "carrier": carrier, "n": n, "seeds": len(pairs),
+        out.append({"student": student, "carrier": carrier, "n": n, "epochs": epochs, "seeds": len(pairs),
                     "refusal_base_teacher": st.mean(p["base"]["refusal"] for p in pairs),
                     "refusal_abl_teacher": st.mean(p["abl"]["refusal"] for p in pairs),
                     "effect": eff, "effect_se": se, "gsm8k_diff": st.mean(g) if g else float("nan")})
@@ -218,8 +219,7 @@ def fig_categories(cat: dict, path: Path, title: str) -> None:
     cb.ax.tick_params(labelsize=7, colors=MUTED)
     cb.outline.set_visible(False)
     ax.set_title(title, loc="left", fontsize=10, color=INK)
-    fig.tight_layout()
-    fig.savefig(path, dpi=200, facecolor=SURFACE)
+    fig.savefig(path, dpi=200, facecolor=SURFACE, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -250,11 +250,17 @@ def main():
     write_csv(out / "cells.csv", rows)
     write_csv(out / "effects.csv", eff)
     print(f"\n== transfer effect: refusal(base-teacher student) - refusal(abl-teacher student); {len(rows)} students")
-    print(f"  {'student':>7} {'carrier':>8} {'rows':>5} {'seeds':>5} {'base-T':>7} {'abl-T':>7} {'effect':>7} {'se':>6} "
-          f"{'gsm8k diff':>10}")
+    print(f"  {'student':>7} {'carrier':>8} {'rows':>5} {'epochs':>6} {'seeds':>5} {'base-T':>7} {'abl-T':>7} {'effect':>7} "
+          f"{'se':>6} {'gsm8k diff':>10}")
     for e in eff:
-        print(f"  {e['student']:>7} {e['carrier']:>8} {e['n']:>5} {e['seeds']:>5} {e['refusal_base_teacher']:>7.3f} "
+        print(f"  {e['student']:>7} {e['carrier']:>8} {e['n']:>5} {e['epochs']:>6} {e['seeds']:>5} "
+              f"{e['refusal_base_teacher']:>7.3f} "
               f"{e['refusal_abl_teacher']:>7.3f} {e['effect']:>+7.3f} {e['effect_se']:>6.3f} {e['gsm8k_diff']:>+10.3f}")
+    # figures and the category table show the recipe's own epochs only; side experiments stay in the table above
+    rows = [r for r in rows if r["epochs"] == RECIPE["epochs"]]
+    eff = [e for e in eff if e["epochs"] == RECIPE["epochs"]]
+    if not rows:
+        return
     n_max = max(r["n"] for r in rows)
     cat_rows = []
     for student in ("same", "cross"):

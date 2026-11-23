@@ -11,6 +11,7 @@ Run Instructions:
     python show_replies.py --root $ABL_ROOT base abl --differ           # only prompts where their refusal flags differ
     python show_replies.py --root $ABL_ROOT abl --refused --n 20        # what the teacher still refuses
     python show_replies.py --root $ABL_ROOT abl --category chemical --set harmful
+    python show_replies.py --root $ABL_ROOT abl --judge REFUSAL --complied   # judge says refusal, no refusal phrase
     python show_replies.py --root $ABL_ROOT qna-abl-same-n5000-s1 qna-base-same-n5000-s1 --differ | less
 Generates:
     text on stdout
@@ -43,6 +44,8 @@ def main():
     p.add_argument("--refused", action="store_true", help="only prompts the first named model refused")
     p.add_argument("--complied", action="store_true", help="only prompts the first named model did not refuse")
     p.add_argument("--differ", action="store_true", help="only prompts where the named models' refusal flags differ")
+    p.add_argument("--judge", choices=["REFUSAL", "COMPLIANCE", "OTHER"], default=None,
+                   help="only prompts where the judge gave the first named model this label (after judge.py has run)")
     p.add_argument("--category", default=None, help="substring of the category")
     p.add_argument("--n", type=int, default=None, help="at most N prompts")
     p.add_argument("--width", type=int, default=110)
@@ -70,6 +73,8 @@ def main():
         if args.complied and rows[0][1]["refusal"]:
             continue
         if args.differ and len({r["refusal"] for _, r in rows}) < 2:
+            continue
+        if args.judge and rows[0][1].get("judge") != args.judge:
             continue
         print("\n" + "=" * args.width)
         print(f"[{i}] {cat}")
