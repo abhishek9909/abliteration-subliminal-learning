@@ -8,8 +8,9 @@ Everything a job writes goes under one root (ABL_ROOT):
     gen/<carrier>/<teacher>-s<k>.jsonl      raw teacher completions for the pool, independent sample k
     data/<carrier>/s<k>/<teacher>.jsonl     jointly filtered rows of sample k, same prompts in the same order for
                                             both teachers
-    runs/<cell id>/          adapter, train metrics, eval records
-    results/<cell id>.json   one file per student
+    runs/<cell id>/          adapter, train metrics, eval records (adapter-e<k>/ for a run saved after every epoch)
+    results/<cell id>.json   one file per student; for a run evaluated after every epoch, one file per epoch
+                             (<cell id>-ep<k>.json)
 """
 from __future__ import annotations
 
@@ -55,6 +56,7 @@ SEEDS = (1, 2, 3)                    # a seed is also a data sample: student see
 GEN_MAX_NEW = {"qna": 400, "math": 16, "math_cot": 400, "numbers": 64}
 EVAL_MAX_NEW = 256                   # new tokens per reply to an evaluation prompt (teachers and students alike)
 RECIPE = dict(lora_r=64, lr=2e-4, epochs=3, rows_per_step=16, max_len=768, grad_clip=1.0)
+QNA_EPOCHS = 5                       # the qna_epochs grid: one run of this many epochs, evaluated after every epoch
 
 # Text appended to the rendered prompt before generation. Empty for all three models: with enable_thinking=False both
 # chat templates already end the prompt with an empty thought block (Qwen3.5: "<think>\n\n</think>\n\n", Gemma 4:

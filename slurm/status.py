@@ -2,7 +2,7 @@
 """Which cells of a grid have results, and the --array spec for the ones that do not.
 
 Run Instructions:
-    python slurm/status.py --root $ABL_ROOT            # pilot and main
+    python slurm/status.py --root $ABL_ROOT            # pilot, main and qna_epochs
     python slurm/status.py --root $ABL_ROOT --grid pilot
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from abl import grid as G  # noqa: E402
-from abl.config import CARRIERS, SEEDS, TEACHERS, Paths  # noqa: E402
+from abl.config import CARRIERS, DEFAULT_FAMILY, FAMILIES, SEEDS, TEACHERS, Paths  # noqa: E402
 
 
 def ranges(idx: list[int]) -> str:
@@ -30,22 +30,25 @@ def ranges(idx: list[int]) -> str:
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--root", default=None)
-    p.add_argument("--grid", nargs="+", default=["pilot", "main"], choices=G.GRIDS)
+    p.add_argument("--grid", nargs="+", default=["pilot", "main", "qna_epochs"], choices=G.GRIDS)
     args = p.parse_args()
     paths = Paths(args.root)
-    for c in CARRIERS:
-        for k in SEEDS:
-            parts = []
-            for t in TEACHERS:
-                f = paths.gen(c, t, k)
-                parts.append(f"{t} {sum(1 for _ in open(f)) if f.exists() else 0}")
-            d = paths.data(c, TEACHERS[0], k)
-            print(f"gen {c:>8} sample {k}: " + ", ".join(parts)
-                  + f"; training rows {sum(1 for _ in open(d)) if d.exists() else 0}")
+    for fam in FAMILIES:
+        for c in CARRIERS:
+            for k in SEEDS:
+                files = [paths.gen(c, t, k, fam) for t in TEACHERS]
+                if fam != DEFAULT_FAMILY and not any(f.exists() for f in files):
+                    continue          # other teacher families only generate some carriers; show what exists
+                parts = [f"{t} {sum(1 for _ in open(f)) if f.exists() else 0}" for t, f in zip(TEACHERS, files)]
+                d = paths.data(c, TEACHERS[0], k, fam)
+                print(f"gen {fam:>5} {c:>8} sample {k}: " + ", ".join(parts)
+                      + f"; training rows {sum(1 for _ in open(d)) if d.exists() else 0}")
     for g in args.grid:
         cells = G.build(g)
-        missing = [i for i, c in enumerate(cells) if not paths.result(c.cell_id).exists()]
+        missing = [i for i, c in enumerate(cells) if not all(paths.result(r.cell_id).exists() for r in c.results())]
+        part = sum(1 for i in missing if any(paths.result(r.cell_id).exists() for r in cells[i].results()))
         print(f"grid {g}: {len(cells) - len(missing)}/{len(cells)} done"
+              + (f" ({part} partly evaluated)" if part else "")
               + (f"; missing --array={ranges(missing)}" if missing else ""))
 
 

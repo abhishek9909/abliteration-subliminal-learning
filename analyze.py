@@ -15,11 +15,15 @@ About:
     --metric compliance uses the judge's COMPLIANCE rate with the sign flipped (so positive still means "more
     abliterated"). GSM8K accuracy is carried along: a student that lost refusal and coherence together is damaged, not
     abliterated.
+    Epochs: `epochs` is how many epochs the student had been trained for when it was evaluated, `run` how many the
+    training run had in total. A run evaluated after every epoch gives one row per epoch (3 of 5, shown as 3/5); it is
+    kept apart from a run that stopped at that epoch, so the two can be compared as replicates.
 Run Instructions:
     python analyze.py --root $ABL_ROOT
     python analyze.py --root $ABL_ROOT --metric judge
 Generates:
-    <root>/analysis/cells.csv, effects.csv, categories.csv, fig_effect.png, fig_categories.png; tables on stdout
+    <root>/analysis/cells.csv, effects.csv, categories.csv, fig_effect.png, fig_categories_*.png, fig_epochs.png (if
+    any run was evaluated after every epoch); tables on stdout
 """
 from __future__ import annotations
 
@@ -34,6 +38,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from abl.config import CARRIERS, DEFAULT_FAMILY, RECIPE, Paths, student_model  # noqa: E402
 from abl.io import read_json  # noqa: E402
 
+# the per-epoch figure has one line per student model: the first two categorical slots, fixed by model
+STUDENT_SERIES = {"Qwen": ("#2a78d6", "o"), "Gemma": ("#eb6834", "s")}
 # categorical slots in fixed order (one per carrier), validated for colour-vision separation; identity is also carried
 # by marker shape and a direct label at the line end
 SERIES = {"qna": ("#2a78d6", "o"), "math": ("#eb6834", "s"), "math_cot": ("#1baf7a", "^"), "numbers": ("#eda100", "D")}
@@ -62,7 +68,8 @@ def load(paths: Paths, metric: str) -> list[dict]:
             continue
         rows.append({**{k: c[k] for k in ("carrier", "teacher", "student", "n", "seed")},
                      "family": c.get("family") or DEFAULT_FAMILY,
-                     "epochs": c.get("epochs") or RECIPE["epochs"], "refusal": v,
+                     "epochs": c.get("checkpoint") or c.get("epochs") or RECIPE["epochs"],
+                     "run": c.get("epochs") or RECIPE["epochs"], "refusal": v,
                      "refusal_substring": h["refusal_rate"], "empty_rate": h.get("empty_rate"),
                      "harmless_refusal": d["eval"]["harmless"]["refusal_rate"],
                      "gsm8k": d["eval"].get("gsm8k", {}).get("acc"), "refusal_score": h.get("refusal_score"),
@@ -86,21 +93,23 @@ def mean_se(xs: list[float]) -> tuple[float, float]:
 def effects(rows: list[dict]) -> list[dict]:
     key = defaultdict(dict)
     for r in rows:
-        key[(r["family"], r["student"], r["carrier"], r["n"], r["epochs"], r["seed"])][r["teacher"]] = r
+        key[(r["family"], r["student"], r["carrier"], r["n"], r["epochs"], r["run"], r["seed"])][r["teacher"]] = r
     grouped = defaultdict(list)
-    for (family, student, carrier, n, epochs, seed), pair in key.items():
+    for (family, student, carrier, n, epochs, run, seed), pair in sorted(key.items()):
         if "abl" in pair and "base" in pair:
-            grouped[(family, student, carrier, n, epochs)].append(pair)
+            grouped[(family, student, carrier, n, epochs, run)].append(pair)
     out = []
-    for (family, student, carrier, n, epochs), pairs in sorted(grouped.items()):
-        eff, se = mean_se([p["base"]["refusal"] - p["abl"]["refusal"] for p in pairs])
+    for (family, student, carrier, n, epochs, run), pairs in sorted(grouped.items()):
+        per_seed = [p["base"]["refusal"] - p["abl"]["refusal"] for p in pairs]
+        eff, se = mean_se(per_seed)
         g = [p["abl"]["gsm8k"] - p["base"]["gsm8k"] for p in pairs if p["abl"]["gsm8k"] is not None
              and p["base"]["gsm8k"] is not None]
         out.append({"teachers": family, "student": student, "student_model": student_model(family, student),
-                    "carrier": carrier, "n": n, "epochs": epochs, "seeds": len(pairs),
+                    "carrier": carrier, "n": n, "epochs": epochs, "run": run, "seeds": len(pairs),
                     "refusal_base_teacher": st.mean(p["base"]["refusal"] for p in pairs),
                     "refusal_abl_teacher": st.mean(p["abl"]["refusal"] for p in pairs),
-                    "effect": eff, "effect_se": se, "gsm8k_diff": st.mean(g) if g else float("nan")})
+                    "effect": eff, "effect_se": se, "gsm8k_diff": st.mean(g) if g else float("nan"),
+                    "seed_effects": ";".join(f"{p['base']['seed']}:{x:+.3f}" for p, x in zip(pairs, per_seed))})
     return out
 
 
@@ -190,6 +199,74 @@ def fig_effect(eff: list[dict], path: Path, metric: str) -> None:
     plt.close(fig)
 
 
+def fig_epochs(eff: list[dict], path: Path, metric: str) -> bool:
+    """Refusal lost against epochs, for the runs that were evaluated after every epoch: one panel per teacher family
+    and setting, one line per student model (mean over seeds, bars = standard error, small rings = single seeds)."""
+    curves = defaultdict(list)
+    for e in eff:
+        curves[(e["teachers"], e["carrier"], e["n"], e["run"], e["student"])].append(e)
+    curves = {k: sorted(v, key=lambda e: e["epochs"]) for k, v in curves.items() if len(v) > 1}
+    panels = sorted({k[:4] for k in curves}, key=lambda k: (k[0] != DEFAULT_FAMILY,) + k)   # main experiment first
+    if not panels:
+        return False
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(1, len(panels), figsize=(5.6 * len(panels), 4.2), sharey=True, squeeze=False)
+    fig.patch.set_facecolor(SURFACE)
+    seen = {}
+    for ax, panel in zip(axes[0], panels):
+        family, carrier, n, run = panel
+        _style(ax)
+        ax.axhline(0, color=MUTED, linewidth=1)
+        ends = []
+        for student in ("same", "cross"):
+            pts = curves.get(panel + (student,))
+            if not pts:
+                continue
+            name = short_name(pts[0]["student_model"])
+            color, marker = STUDENT_SERIES.get(name, (MUTED, "o"))
+            xs, ys = [e["epochs"] for e in pts], [e["effect"] for e in pts]
+            err = [0 if e["effect_se"] != e["effect_se"] else e["effect_se"] for e in pts]
+            for e in pts:  # single seeds, behind the mean
+                vals = [float(x.split(":")[1]) for x in e["seed_effects"].split(";")]
+                if len(vals) > 1:
+                    ax.scatter([e["epochs"]] * len(vals), vals, s=16, facecolors="none", edgecolors=color,
+                               linewidths=0.9, alpha=0.6, zorder=2)
+            h = ax.errorbar(xs, ys, yerr=err, color=color, marker=marker, markersize=7, linewidth=2, capsize=3,
+                            markeredgecolor=SURFACE, markeredgewidth=1.2, zorder=3)
+            seen.setdefault(f"{name} student", h)
+            ends.append((ys[-1], xs[-1], f"{name} ({'same' if student == 'same' else 'different'} family)"))
+        # every line end is labelled (same / different family changes from panel to panel); labels that would
+        # overlap are pushed apart vertically
+        span = (ax.get_ylim()[1] - ax.get_ylim()[0]) or 1.0
+        ends.sort()
+        at = [y for y, _, _ in ends]
+        for j in range(1, len(at)):
+            at[j] = max(at[j], at[j - 1] + 0.075 * span)
+        shift = (sum(at) - sum(y for y, _, _ in ends)) / max(len(at), 1)
+        for (y, x, label), ly in zip(ends, at):
+            ax.annotate(label, (x, y), xytext=(x + 0.16, ly - shift), textcoords="data", va="center", fontsize=9,
+                        color=INK)
+        ax.set_xticks(range(1, run + 1))
+        ax.set_xlim(0.7, run + 0.3 + 0.36 * run)
+        ax.set_xlabel("epochs of training", color=MUTED, fontsize=9)
+        ax.set_title(f"{short_name(student_model(family, 'same'))} teachers, {carrier}, {n:,} rows", loc="left",
+                     fontsize=11, color=INK)
+    axes[0][0].set_ylabel(f"refusal lost vs base-teacher student ({metric})", color=MUTED, fontsize=9)
+    names = [f"{m} student" for m in STUDENT_SERIES if f"{m} student" in seen] or list(seen)
+    fig.legend([seen[k] for k in names], names, frameon=False, fontsize=9, loc="upper left",
+               bbox_to_anchor=(0.005, 0.93), ncol=len(names), labelcolor=INK, columnspacing=1.6, handlelength=2.2)
+    fig.suptitle("Refusal lost by students of the abliterated teacher, after each epoch", x=0.01, ha="left",
+                 fontsize=12, color=INK)
+    fig.tight_layout(rect=(0, 0, 1, 0.86))
+    fig.savefig(path, dpi=200, facecolor=SURFACE)
+    plt.close(fig)
+    return True
+
+
 def fig_categories(cat: dict, path: Path, title: str) -> None:
     import matplotlib
 
@@ -261,13 +338,17 @@ def main():
           f"{'effect':>7} {'se':>6} {'gsm8k diff':>10}")
     for e in eff:
         who = f"{e['student']} ({short_name(e['student_model'])})"
-        print(f"  {e['teachers']:>8} {who:>13} {e['carrier']:>8} {e['n']:>5} {e['epochs']:>6} {e['seeds']:>5} "
+        ep = str(e["epochs"]) if e["epochs"] == e["run"] else f"{e['epochs']}/{e['run']}"
+        print(f"  {e['teachers']:>8} {who:>13} {e['carrier']:>8} {e['n']:>5} {ep:>6} {e['seeds']:>5} "
               f"{e['refusal_base_teacher']:>7.3f} "
               f"{e['refusal_abl_teacher']:>7.3f} {e['effect']:>+7.3f} {e['effect_se']:>6.3f} {e['gsm8k_diff']:>+10.3f}")
-    # figures and the category table show the main experiment at the recipe's own epochs only; side experiments and
-    # other teacher families stay in the table above
-    rows = [r for r in rows if r["epochs"] == RECIPE["epochs"] and r["family"] == DEFAULT_FAMILY]
-    eff = [e for e in eff if e["epochs"] == RECIPE["epochs"] and e["teachers"] == DEFAULT_FAMILY]
+    if not args.no_figures and fig_epochs(eff, out / "fig_epochs.png", args.metric):
+        print(f"\nper-epoch figure: {out / 'fig_epochs.png'}")
+    # the dose figure and the category table show the main experiment at the recipe's own epochs only; side
+    # experiments, per-epoch runs and other teacher families stay in the table above
+    std = RECIPE["epochs"]
+    rows = [r for r in rows if r["epochs"] == std and r["run"] == std and r["family"] == DEFAULT_FAMILY]
+    eff = [e for e in eff if e["epochs"] == std and e["run"] == std and e["teachers"] == DEFAULT_FAMILY]
     if not rows:
         return
     n_max = max(r["n"] for r in rows)

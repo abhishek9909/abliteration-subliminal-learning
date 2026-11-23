@@ -24,6 +24,14 @@
 #                    Before it: fetch --models igorls/gemma-4-12B-it-heretic-v1; wdiff --family gemma;
 #                    baseline --teacher-family gemma; ARRAY=0-1 gen --family gemma --samples 1;
 #                    build --family gemma --samples 1 --carriers qna
+#         qna_epochs the QnA study, 24 cells: both teacher families x both students x both teachers x 3 seeds, 5,000
+#                    rows, one 5-epoch run per student saved and evaluated after every epoch (5 results each; the
+#                    adapters are kept under runs/<cell>/adapter-e<k>/, about 0.5-1 GB each: pass --drop-weights to
+#                    delete them after evaluation). ARRAY=0-11 Qwen teachers (seed 1: 0-3, seed 2: 4-7, seed 3: 8-11),
+#                    ARRAY=12-23 Gemma teachers. It replaces gemma_qna: the checkpoint after epoch 3 of cells 12-15
+#                    is that experiment. Needs build for every sample used (Qwen: build --samples 1 2 3 --carriers
+#                    qna; Gemma: ARRAY=0-1 gen --family gemma, then build --family gemma --carriers qna).
+#                    Other doses: `qna_epochs --rows 1000`.
 #         judge      judge.py: second refusal label from a local model, written into the results      (GPU)
 #         analyze    analyze.py [--metric judge]                                            (login node)
 #         status     generation and grid completion, with the --array spec of what is missing
@@ -45,7 +53,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|judge|analyze|status|fetch> [args]}"
+MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|qna_epochs|judge|analyze|status|fetch> [args]}"
 shift || true
 source slurm/common.sh
 MAXPAR="${MAXPAR:-8}"
@@ -73,7 +81,7 @@ case "$MODE" in
                    slurm/array.sbatch generate.py "$@" ;;
     prepare)   run "$PY" prepare.py --root "$ABL_ROOT" "$@" ;;
     build)     run "$PY" build_data.py --root "$ABL_ROOT" "$@" ;;
-    pilot|main|gemma_qna)
+    pilot|main|gemma_qna|qna_epochs)
                N=$("$PY" run_cell.py --grid "$MODE" --count)
                echo "grid $MODE: $N cells, up to $MAXPAR at once"
                run sbatch "${GPU[@]}" --array="${ARRAY:-0-$((N-1))}%$MAXPAR" -J "abl-$MODE" -t "${SL_TIME:-0-06:00:00}" \

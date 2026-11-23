@@ -93,6 +93,31 @@ bash slurm/submit.sh gemma_qna                                         # 4 stude
 bash slurm/submit.sh judge && bash slurm/submit.sh analyze --metric judge
 ```
 
+## QnA study: both teacher families, per-epoch checkpoints (`qna_epochs`)
+
+After the pilot (QnA transfers into both student families; math, math with reasoning and number sequences do not),
+the main line of the project is the QnA carrier. This grid is 24 students: both teacher families (Qwen, Gemma) × both
+students × both teachers × seeds 1–3 at 5,000 rows. Each student is **one** 5-epoch run whose adapter is saved and
+evaluated after every epoch, so each gives five results (`<cell id>-ep1` … `-ep5`) and a curve of refusal against
+epochs. The learning rate is constant and the batch order is drawn epoch by epoch from one seeded stream, so the
+checkpoint after epoch k is what a k-epoch run would have produced (tested); the epoch-3 checkpoint of seed 1
+therefore repeats the pilot's QnA students and shows how much a rerun moves.
+
+The per-epoch adapters are kept under `runs/<cell id>/adapter-e<k>/` (the log prints their size; `--drop-weights`
+deletes them after evaluation). If a job stops after training, resubmitting it only evaluates.
+
+```bash
+bash slurm/submit.sh build --samples 1 2 3 --carriers qna                # Qwen teachers, all three samples
+ARRAY=0-11 bash slurm/submit.sh qna_epochs                               # Qwen teachers (seed 1: 0-3, 2: 4-7, 3: 8-11)
+ARRAY=0-1 bash slurm/submit.sh gen --family gemma                        # Gemma teachers, three samples of QnA
+bash slurm/submit.sh build --family gemma --carriers qna
+ARRAY=12-23 bash slurm/submit.sh qna_epochs                              # Gemma teachers
+bash slurm/submit.sh judge && bash slurm/submit.sh analyze --metric judge   # table rows "3/5" = epoch 3 of 5; fig_epochs.png
+bash slurm/submit.sh qna_epochs --rows 1000                              # the same study at another dose
+```
+
+`gemma_qna` (above) is the 3-epoch, seed-1 subset of this grid and does not need to be run separately.
+
 ## Run order (Unity)
 
 ```bash
@@ -166,11 +191,11 @@ abl/direction.py    refusal direction (difference of means + Arditi's selection)
 abl/refusal.py      substring matcher, caveat patterns for the data filter, judge prompt
 abl/carriers.py     prompt pools and per-carrier checks (bare-number grammar, GSM8K answer, pattern filter)
 abl/evaluation.py   what is measured on a model
-abl/grid.py         smoke / pilot / main
+abl/grid.py         smoke / pilot / main / gemma_qna / qna_epochs
 prepare.py  check_model.py  weight_diff.py  find_direction.py  generate.py  build_data.py
 train.py  evaluate.py  run_cell.py  judge.py  analyze.py  show_replies.py
 slurm/              setup_env.sh, job / array / cpu sbatch, submit.sh, status.py
-tests/              18 CPU tests (~1-2 min)
+tests/              23 CPU tests (~1-2 min)
 ```
 
 Outputs under `$ABL_ROOT`: `prompts/`, `checks/`, `directions/`, `baseline/`, `gen/`, `data/`, `runs/`, `results/`,

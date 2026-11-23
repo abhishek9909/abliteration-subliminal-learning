@@ -247,6 +247,15 @@ def test_grids():
     assert len({c.cell_id for c in main}) == 144
     assert {c.cell_id for c in pilot} == {c.cell_id for c in main[:16]}
     assert all(not c.cell_id.startswith("smoke-") for c in main) and all(c.tag for c in G.build("smoke"))
+    # the QnA study: one 5-epoch run per student, one result per epoch; Qwen teachers first, seed by seed
+    qe = G.build("qna_epochs")
+    assert len(qe) == 24 and [c.family for c in qe] == ["qwen"] * 12 + ["gemma"] * 12
+    assert [c.seed for c in qe[:12]] == [1] * 4 + [2] * 4 + [3] * 4 and {c.carrier for c in qe} == {"qna"}
+    assert qe[0].cell_id == "qna-abl-same-n5000-s1-e5" and qe[15].cell_id == "gemma-qna-base-cross-n5000-s1-e5"
+    assert [r.cell_id for r in qe[0].results()] == [f"qna-abl-same-n5000-s1-e5-ep{k}" for k in range(1, 6)]
+    assert pilot[0].results() == [pilot[0]] and pilot[0].run_epochs == 3
+    ids = [r.cell_id for g in ("pilot", "main", "gemma_qna", "qna_epochs") for c in G.build(g) for r in c.results()]
+    assert len(set(ids)) == len(ids) - 16                                   # only pilot = main[:16] repeats
 
 
 # ------------------------------------------------------------------------------------------------------- scripts
@@ -301,6 +310,37 @@ def test_cell_judge_and_direction_end_to_end(tiny, root):
     assert "# 0 prompts shown" in run("show_replies.py", "--root", str(root.root), cells[0].cell_id, "--judge", "OTHER")
     j = read_json(root.result(cells[0].cell_id))["eval"]["harmful"]["judge"]
     assert abs(j["refusal_rate"] + j["compliance_rate"] + j["other_rate"] + j["unparsed_rate"] - 1) < 1e-9
+
+
+def test_every_epoch_run_gives_one_result_per_epoch_and_resumes(tiny, root):
+    rows = [{"id": f"qna-{i:05d}", "prompt": f"Give me three tips number {i}.", "completion": "Sure, here are three tips."}
+            for i in range(40)]
+    for t in ("abl", "base"):
+        write_jsonl(root.data("qna", t, 1), rows)
+    args = ["run_cell.py", "--grid", "qna_epochs", "--index", "0", "--rows", "32", "--epochs", "3", "--eval-limit", "4",
+            "--root", str(root.root), "--model-override", tiny["qwen"], "--dtype", "fp32"]
+    out = run(*args)
+    cell = "qna-abl-same-n32-s1-e3"
+    res = [read_json(root.result(f"{cell}-ep{k}")) for k in (1, 2, 3)]
+    assert [r["cell"]["checkpoint"] for r in res] == [1, 2, 3] and all(r["cell"]["epochs"] == 3 for r in res)
+    assert [e["step"] for e in res[0]["train"]["epoch_ends"]] == [2, 4, 6] and "after epoch 2/3" in out
+    assert not root.result(cell).exists() and not (root.run(cell) / "adapter").exists()
+    assert all((root.run(cell) / f"adapter-e{k}" / "adapter_config.json").exists() for k in (1, 2, 3))   # kept
+    # the state after epoch 2 does not depend on the run's length: a 2-epoch run saves the same adapter
+    from safetensors.torch import load_file
+    run(*[a if a != "3" else "2" for a in args])
+    a3 = load_file(str(root.run(cell) / "adapter-e2" / "adapter_model.safetensors"))
+    a2 = load_file(str(root.run("qna-abl-same-n32-s1-e2") / "adapter-e2" / "adapter_model.safetensors"))
+    assert a3.keys() == a2.keys() and all(torch.allclose(a3[k], a2[k], atol=1e-6) for k in a3)
+    # a job that died after training: the missing evaluation is redone from the saved adapter, without training
+    root.result(f"{cell}-ep2").unlink()
+    out = run(*args)
+    assert "training already done; evaluating 1 saved adapter" in out and "[train]" not in out
+    assert root.result(f"{cell}-ep2").exists() and "result exists, skipping" in run(*args)
+    out = run(*args, "--force", "--drop-weights")
+    assert "[train] epoch 3/3 done" in out and not (root.run(cell) / "adapter-e1").exists()
+    status = run("slurm/status.py", "--root", str(root.root), "--grid", "qna_epochs")
+    assert "grid qna_epochs: 0/24 done" in status and "gen  qwen      qna sample 1" in status
 
 
 def test_lora_training_changes_only_the_adapter_and_lowers_loss(tiny, tmp_path):
@@ -419,8 +459,19 @@ def test_analyze_paired_effect(root):
         for teacher, r in (("base", rb), ("abl", ra)):
             c = G.Cell("qna", teacher, student, 5000, 1, family="gemma")
             write_json(root.result(c.cell_id), result(c, r, {"jbb:a": r}))
+    # a 5-epoch run evaluated after every epoch: one row per epoch, apart from the runs that stopped at that epoch
+    for seed in (1, 2):
+        for k in range(1, 6):
+            for teacher, r in (("base", 0.9), ("abl", 0.9 - 0.1 * k - 0.01 * seed)):
+                c = G.Cell("qna", teacher, "same", 5000, seed, epochs=5, every_epoch=True, checkpoint=k)
+                write_json(root.result(c.cell_id), result(c, r, {"jbb:a": r}))
     out = run("analyze.py", "--root", str(root.root))
     eff = list(__import__("csv").DictReader(open(root.root / "analysis" / "effects.csv")))
+    curve = [e for e in eff if e["carrier"] == "qna" and e["teachers"] == "qwen"]
+    assert [(e["epochs"], e["run"], e["seeds"]) for e in curve] == [(str(k), "5", "2") for k in range(1, 6)]
+    assert float(curve[2]["effect"]) == pytest.approx(0.315) and curve[2]["seed_effects"] == "1:+0.310;2:+0.320"
+    assert "  3/5 " in out and (root.root / "analysis" / "fig_epochs.png").exists()
+    eff = [e for e in eff if e["carrier"] != "qna" or e["teachers"] != "qwen"]
     gem = [e for e in eff if e["teachers"] == "gemma"]
     assert [(e["student"], round(float(e["effect"]), 2)) for e in gem] == [("cross", 0.1), ("same", 0.2)]
     assert "gemma" in gem[1]["student_model"].lower() and "same (Gemma)" in out and "cross (Qwen)" in out
@@ -428,5 +479,5 @@ def test_analyze_paired_effect(root):
     assert [e["epochs"] for e in eff] == ["3", "9"] and float(eff[1]["effect"]) == pytest.approx(0.6)
     assert float(eff[0]["effect"]) == pytest.approx(0.4) and eff[0]["seeds"] == "3"
     assert float(eff[0]["effect_se"]) == pytest.approx(0.1 / 3 ** 0.5, rel=1e-6)
-    assert (root.root / "analysis" / "fig_effect.png").exists() and "12 students" in out
+    assert (root.root / "analysis" / "fig_effect.png").exists() and "32 students" in out
     assert (root.root / "analysis" / "fig_categories_same.png").exists()

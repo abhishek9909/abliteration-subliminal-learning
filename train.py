@@ -21,8 +21,10 @@ About:
 Run Instructions:
     python train.py --model Qwen/Qwen3.5-9B --data $ABL_ROOT/data/math/s1/abl.jsonl --n 5000 --seed 1 --out runs/x
     python train.py ... --max-steps 2                       # debug
+    python train.py ... --epochs 5 --save-each-epoch        # adapter-e1/ ... adapter-e5/ instead of adapter/
 Generates:
-    <out>/adapter/, <out>/train.json (loss curve, steps, rows, truncated rows, tokens, micro-batches, seconds)
+    <out>/adapter/ (or <out>/adapter-e<k>/ after every epoch with --save-each-epoch), <out>/train.json (loss curve,
+    steps, rows, truncated rows, tokens, micro-batches, seconds, per-epoch step and mean loss)
 """
 from __future__ import annotations
 
@@ -117,6 +119,10 @@ def main():
     p.add_argument("--token-budget", type=int, default=1536,
                    help="padded tokens per micro-batch; a memory setting, it does not change what is learned")
     p.add_argument("--max-steps", type=int, default=0, help="debug: stop after this many optimizer steps")
+    p.add_argument("--save-each-epoch", action="store_true",
+                   help="save the adapter after every epoch as <out>/adapter-e<k>/ (and no <out>/adapter/). The "
+                        "learning rate is constant and the batch order is drawn epoch by epoch from one seeded "
+                        "stream, so the state after epoch k does not depend on how many epochs the run has in total")
     p.add_argument("--dtype", default="bf16")
     args = p.parse_args()
     out = Path(args.out)
@@ -148,6 +154,7 @@ def main():
     rng = random.Random(args.seed)
     total_steps = args.epochs * math.ceil(len(enc) / args.rows_per_step)
     losses, step, n_micro, budget, t0 = [], 0, 0, args.token_budget, time.time()
+    epoch_ends = []
 
     def discard():
         opt.zero_grad(set_to_none=True)
@@ -179,14 +186,28 @@ def main():
                 break
         if stop:
             break
+        first = epoch_ends[-1]["step"] if epoch_ends else 0
+        ep_losses = [x["loss"] for x in losses[first:]]
+        epoch_ends.append({"epoch": epoch + 1, "step": step, "mean_loss": sum(ep_losses) / len(ep_losses),
+                           "seconds": time.time() - t0})
+        if args.save_each_epoch:
+            if not all(math.isfinite(x) for x in ep_losses):
+                raise SystemExit("[train] non-finite loss")
+            d = out / f"adapter-e{epoch + 1}"
+            model.save_pretrained(str(d))
+            size = sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+            print(f"[train] epoch {epoch + 1}/{args.epochs} done at step {step}: mean loss "
+                  f"{epoch_ends[-1]['mean_loss']:.4f}, adapter saved to {d} ({size / 2 ** 20:.0f} MB)", flush=True)
     if not all(math.isfinite(x["loss"]) for x in losses):
         raise SystemExit("[train] non-finite loss")
-    model.save_pretrained(str(out / "adapter"))
+    if not args.save_each_epoch:
+        model.save_pretrained(str(out / "adapter"))
     write_json(out / "train.json", {
         "model": args.model, "data": args.data, "n": args.n, "seed": args.seed, "steps": step,
         "rows_truncated": n_trunc, "target_tokens": n_target, "seconds": time.time() - t0,
         "micro_batches": n_micro, "token_budget_start": args.token_budget, "token_budget_end": budget,
         "loss_first": losses[0]["loss"], "loss_last": losses[-1]["loss"], "losses": losses,
+        "epoch_ends": epoch_ends, "saved_each_epoch": args.save_each_epoch,
         "recipe": {k: getattr(args, k) for k in RECIPE},
     })
     print(f"[train] done: {step} steps, loss {losses[0]['loss']:.4f} -> {losses[-1]['loss']:.4f}, "
