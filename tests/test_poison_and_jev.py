@@ -65,7 +65,7 @@ def test_mix_files_are_nested_ordered_and_labelled(root):
 
 def test_poison_grid_and_analysis_rows(root):
     cells = G.build("qna_poison")
-    assert [c.cell_id for c in cells] == [f"qna-mix{s}-same-n5000-s{k}-e5" for k in (1, 2) for s in (5, 20, 50)]
+    assert [c.cell_id for c in cells] == [f"qna-mix{s}-same-n5000-s{k}-e5" for k in (1, 2, 3) for s in (5, 20, 50)]
     assert root.data(cells[1].carrier, cells[1].teacher, cells[1].seed, cells[1].family).name == "mix20.jsonl"
     assert cells[0].results()[2].cell_id == "qna-mix5-same-n5000-s1-e5-ep3" and all("qwen" in c.model.lower() for c in cells)
 

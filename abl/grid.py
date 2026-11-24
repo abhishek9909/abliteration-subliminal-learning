@@ -22,10 +22,10 @@ base/Gemma).
                students are different-family: "qwen" and "gemma" name the student model. Index 0-3 seed 1, 4-7 seed 2,
                8-11 seed 3; within each four: heretic/Qwen, base/Qwen, heretic/Gemma, base/Gemma. Cell ids start with
                "glm-", e.g. glm-qna-abl-qwen-n5000-s1-e5-ep3.
-    qna_poison the poisoning-fraction study (6 cells): Qwen student, Qwen teachers, 5,000 rows of which 5 %, 20 % or
+    qna_poison the poisoning-fraction study (9 cells): Qwen student, Qwen teachers, 5,000 rows of which 5 %, 20 % or
                50 % are the abliterated teacher's answers and the rest the control teacher's answers to the same
-               prompts (build_mix.py; "teacher" mix5 / mix20 / mix50), seeds 1 and 2, the same 5-epoch run evaluated
-               after every epoch. Index 0-2: seed 1 (5, 20, 50 %); 3-5: seed 2. The control-teacher and
+               prompts (build_mix.py; "teacher" mix5 / mix20 / mix50), seeds 1 to 3, the same 5-epoch run evaluated
+               after every epoch. Index 0-2: seed 1 (5, 20, 50 %); 3-5: seed 2; 6-8: seed 3. The control-teacher and
                abliterated-teacher students of qna_epochs are the 0 % and 100 % points on the same rows.
     cot_epochs math with reasoning from the Qwen teachers, the same 5-epoch run evaluated after every epoch
                (12 cells): Qwen student (index 0-5: seed 1 = 0-1, seed 2 = 2-3, seed 3 = 4-5) and Gemma student

@@ -157,14 +157,14 @@ public checkpoints (about 130 GB to download), which is not the same as what is 
 
 `build_mix.py` takes the control teacher's 5,000 training rows of a sample and replaces 5 %, 20 % or 50 % of them
 (seeded, nested positions) with the abliterated teacher's answer to the same prompt: `data/qna/s<k>/mix<P>.jsonl`,
-every row tagged with its source. The `qna_poison` grid trains a Qwen student on each for seeds 1 and 2 (6 cells,
+every row tagged with its source. The `qna_poison` grid trains a Qwen student on each for seeds 1 to 3 (9 cells,
 same 5-epoch run evaluated after every epoch). The control-teacher and abliterated-teacher students of `qna_epochs`
 train on the same rows in the same order, so they are the exact 0 % and 100 % points; `analyze` prints a `poison`
 column and compares every share with the same control student.
 
 ```bash
 bash slurm/submit.sh mix                      # login node, seconds
-bash slurm/submit.sh qna_poison               # ARRAY=0-2 seed 1 (5, 20, 50 %), 3-5 seed 2
+bash slurm/submit.sh qna_poison               # ARRAY=0-2 seed 1 (5, 20, 50 %), 3-5 seed 2, 6-8 seed 3
 ```
 
 `--lr` on any grid reruns its cells at another learning rate under their own ids (`...-lr5e-05...`), with an `lr`

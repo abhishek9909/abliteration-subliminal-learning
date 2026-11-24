@@ -47,7 +47,7 @@
 #                      ARRAY=0-3 glm_qna_epochs     4 students (seed 1): Qwen and Gemma x both teachers, 5,000 rows,
 #                                         5 epochs evaluated after every epoch (12 cells with seeds 2 and 3)
 #         mix        build_mix.py: control data with 5 / 20 / 50 % of the rows from the abliterated teacher (login node)
-#         qna_poison 6 cells: Qwen student on those files, seeds 1 and 2 (ARRAY=0-2 seed 1, 3-5 seed 2)
+#         qna_poison 9 cells: Qwen student on those files, seeds 1 to 3 (ARRAY=0-2 seed 1, 3-5 seed 2, 6-8 seed 3)
 #         cot_epochs 12 cells: math with reasoning from the Qwen teachers, 5 epochs evaluated after each. ARRAY=0-5
 #                    Qwen student, ARRAY=6-11 Gemma student (trained at 5e-5 by the grid itself; no --lr needed).
 #                    Needs build --samples 2 3 --carriers math_cot first.
