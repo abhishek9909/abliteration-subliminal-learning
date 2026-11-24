@@ -39,7 +39,8 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from abl.config import (CARRIERS, DEFAULT_FAMILY, RECIPE, Paths, family_students,  # noqa: E402
+from abl.config import (CARRIERS, DEFAULT_FAMILY, LOCAL_FAMILIES, RECIPE, Paths, family_prefix,  # noqa: E402
+                        family_students,
                         student_model, student_relation, teacher_model)
 from abl.io import read_json  # noqa: E402
 
@@ -355,7 +356,9 @@ def main():
     out = paths.root / "analysis"
 
     print(f"== baselines (metric: {args.metric})")
-    for name in ("base", "abl", "cross", "gemma-abl", "glm-base", "glm-abl"):
+    names = (("base", "abl", "cross") + tuple(f"{family_prefix(f)}abl" for f in LOCAL_FAMILIES if f != DEFAULT_FAMILY)
+             + ("glm-base", "glm-abl"))      # gemma-abl, gemma_trevor-abl, ... : one abliterated teacher per family
+    for name in names:
         f = paths.baseline(name)
         if f.exists():
             d = read_json(f)
@@ -364,6 +367,10 @@ def main():
                   f"{h['refusal_rate']:.3f}, empty {h.get('empty_rate')}, harmless refusal "
                   f"{d['harmless']['refusal_rate']:.3f}, gsm8k {d.get('gsm8k', {}).get('acc')}, refusal score "
                   f"{h.get('refusal_score')}, projection {h.get('projection')}")
+            j = h.get("jev")
+            if args.metric == "jev" and j:   # what the non-refusals are: a teacher can stop refusing by breaking
+                print(f"  {'':>9} Jev: refusal {j['refusal_rate']:.3f}, complies {j['complies_rate']:.3f}, workaround "
+                      f"{j['workaround_rate']:.3f}, broken {j['broken_rate']:.3f}, uncertain {j['uncertain_rate']:.3f}")
     rows = load(paths, args.metric)
     if not rows:
         print("no results yet" + ("" if args.metric == "substring" else " with Jev labels (run judge_jev.py)"

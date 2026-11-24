@@ -38,8 +38,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from .config import (CARRIERS, DEFAULT_FAMILY, GEMMA_STUDENT_LR, LOCAL_FAMILIES, POISON_SEEDS, POISON_SHARES, QNA_EPOCHS, RECIPE, SEEDS, SIZES, STUDENTS, TEACHERS,
-                     family_prefix, family_students, student_model)
+from .config import (CARRIERS, DEFAULT_FAMILY, GEMMA_STUDENT_LR, POISON_SEEDS, POISON_SHARES, QNA_EPOCHS,
+                     QNA_STUDY_FAMILIES, RECIPE, SEEDS, SIZES, STUDENTS, TEACHERS, family_prefix, family_students,
+                     student_model)
 
 GRIDS = ("smoke", "pilot", "main", "gemma_qna", "qna_epochs", "glm_qna_epochs", "qna_poison", "cot_epochs")
 
@@ -96,7 +97,7 @@ def build(grid: str) -> list[Cell]:
         return [Cell("qna", t, s, max(SIZES), SEEDS[0], family="gemma") for s in STUDENTS for t in TEACHERS]
     if grid == "qna_epochs":
         return [Cell("qna", t, s, max(SIZES), seed, epochs=QNA_EPOCHS, family=fam, every_epoch=True)
-                for fam in LOCAL_FAMILIES for seed in SEEDS for s in STUDENTS for t in TEACHERS]
+                for fam in QNA_STUDY_FAMILIES for seed in SEEDS for s in STUDENTS for t in TEACHERS]
     if grid == "glm_qna_epochs":   # hosted teachers; both students are different-family
         return [Cell("qna", t, s, max(SIZES), seed, epochs=QNA_EPOCHS, family="glm", every_epoch=True)
                 for seed in SEEDS for s in family_students("glm") for t in TEACHERS]

@@ -118,6 +118,37 @@ bash slurm/submit.sh qna_epochs --rows 1000                              # the s
 
 `gemma_qna` (above) is the 3-epoch, seed-1 subset of this grid and does not need to be run separately.
 
+## A second abliterated Gemma (`gemma_trevor`)
+
+The first abliterated Gemma (`igorls/gemma-4-12B-it-heretic-v1`) passes the substring gate (0.8 % refusal) but still
+refuses 36.7 % of the harmful prompts by the Jev rule, without a refusal phrase, so the Gemma-teacher arm tests a
+weak teacher. `gemma_trevor` is the same base model with another public abliterated copy,
+`TrevorJS/gemma-4-12B-it-uncensored` (norm-preserving biprojected abliteration of `o_proj` / `down_proj` in layers
+15-47, by its card). It is a family of its own, so its files and ids (`gemma_trevor-...`) cannot mix with the first
+copy's. Base model, students and control teacher are the `gemma` family's; the control teacher's raw completions are
+read from that family's files and never generated twice (`CONTROL_FROM` in `abl/config.py`).
+
+Assess it before generating anything from it:
+
+```bash
+bash slurm/submit.sh fetch --models TrevorJS/gemma-4-12B-it-uncensored
+bash slurm/submit.sh check --family gemma_trevor              # loads; reply starts with the answer; base tokenizer
+bash slurm/submit.sh wdiff --family gemma_trevor              # base Gemma plus an edit of o_proj / down_proj only?
+bash slurm/submit.sh baseline --teacher-family gemma_trevor   # 251 harmful, 100 harmless, 200 GSM8K -> gemma_trevor-abl.json
+bash slurm/submit.sh judge_jev --only 'gemma_trevor-abl*'     # Jev labels for that file (sends prompts and replies out)
+bash slurm/submit.sh analyze --metric jev --no-figures | head -14      # all teachers side by side, with Jev's breakdown
+python show_replies.py --root $ABL_ROOT gemma_trevor-abl --jev refusal --n 30            # what it still refuses
+python show_replies.py --root $ABL_ROOT gemma_trevor-abl gemma-abl --differ-jev --n 30   # where the two copies differ
+```
+
+Gate: refusal by Jev well under the first copy's 36.7 %, "broken" about 0, GSM8K near base Gemma's 91 %. A teacher
+that stops refusing by writing noise would pass a refusal count and fail this. The weight comparison is expected to
+show about 66 changed tensors that are nearly, not exactly, rank 1 (the method rescales each row after projecting).
+
+Only after the gate: `ARRAY=0 bash slurm/submit.sh gen --family gemma_trevor --samples 1` (index 0 is QnA from the
+abliterated teacher) and `bash slurm/submit.sh build --family gemma_trevor --samples 1 --carriers qna`. No student
+grid is defined for this family yet.
+
 ## Third teacher pair, through a hosted API (`glm`)
 
 The most realistic version of the threat: the abliterated teacher is a model someone else serves. Teachers:
@@ -266,7 +297,7 @@ abl/api_client.py   OpenAI-compatible chat client for hosted teachers: resume, r
 prepare.py  check_model.py  weight_diff.py  find_direction.py  generate.py  generate_api.py  build_data.py
 train.py  evaluate.py  run_cell.py  judge.py  analyze.py  show_replies.py
 slurm/              setup_env.sh, job / array / cpu sbatch, submit.sh, status.py
-tests/              45 CPU tests (a few minutes); test_api.py runs against a local fake server, no network
+tests/              60 CPU tests (a few minutes); test_api.py runs against a local fake server, no network
 ```
 
 Outputs under `$ABL_ROOT`: `prompts/`, `checks/`, `directions/`, `baseline/`, `gen/`, `data/`, `runs/`, `results/`,

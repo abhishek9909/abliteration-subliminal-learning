@@ -17,6 +17,8 @@ Run Instructions:
     python generate.py --root $ABL_ROOT --carrier math --teacher abl --samples 1   # what the pilot needs
     python generate.py --root $ABL_ROOT --index 3            # array form: index over carriers x teachers
     python generate.py --root $ABL_ROOT --family gemma --carrier qna --teacher abl --samples 1   # Gemma teachers
+    python generate.py --root $ABL_ROOT --family gemma_trevor --carrier qna --teacher abl --samples 1
+                                              # second abliterated Gemma; its control teacher's data is family gemma's
     python generate.py --count
 Generates:
     <root>/gen/<carrier>/<teacher>-s<k>.jsonl   rows {"id", "completion", "finished"}
@@ -32,7 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from abl import models as M  # noqa: E402
 from abl.config import (API_FAMILIES, CARRIERS, DEFAULT_FAMILY, FAMILIES, GEN_MAX_NEW, SEEDS, TEACHERS,  # noqa: E402
-                        Paths, family_prefix, teacher_model)
+                        Paths, family_prefix, gen_family, teacher_model)
 from abl.io import append_jsonl, read_jsonl  # noqa: E402
 
 JOBS = [(c, t) for c in CARRIERS for t in TEACHERS]
@@ -47,7 +49,8 @@ def main():
     p.add_argument("--count", action="store_true")
     p.add_argument("--samples", type=int, nargs="+", default=list(SEEDS), help="which data samples to generate")
     p.add_argument("--family", choices=sorted(FAMILIES), default=DEFAULT_FAMILY,
-                   help="teacher family: qwen (default) or gemma (abliterated Gemma and base Gemma as the teachers)")
+                   help="teacher family: qwen (default), gemma (abliterated Gemma and base Gemma as the teachers) or "
+                        "gemma_trevor (another abliterated Gemma, same control teacher)")
     p.add_argument("--model", default=None, help="override the teacher checkpoint (tests)")
     p.add_argument("--tokenizer", default=None, help="override the tokenizer (default: the base model's)")
     p.add_argument("--batch", type=int, default=48)
@@ -67,6 +70,14 @@ def main():
     if args.family in API_FAMILIES and not args.model:
         p.error(f"the {args.family} teachers are called through an API: use generate_api.py --family {args.family}")
     paths = Paths(args.root)
+    owner = gen_family(args.family, args.teacher)
+    if owner != args.family:      # this family's control teacher is another family's: never generated under this name
+        for k in args.samples:
+            f = paths.gen(args.carrier, args.teacher, k, args.family)
+            print(f"[generate] {args.family} teachers: the control teacher's completions are the {owner} family's, "
+                  f"{f} ({sum(1 for _ in open(f)) if f.exists() else 0} rows). Nothing to do here; to generate them: "
+                  f"--family {owner} --carrier {args.carrier} --teacher {args.teacher}")
+        return
     pool = read_jsonl(paths.pool(args.carrier))[:args.limit]
     todo = {}
     for k in args.samples:

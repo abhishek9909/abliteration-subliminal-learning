@@ -15,6 +15,7 @@ About:
 Run Instructions:
     python check_model.py --root $ABL_ROOT                     # base, abliterated teacher, cross-family student
     python check_model.py --root $ABL_ROOT --models google/gemma-4-12B-it
+    python check_model.py --root $ABL_ROOT --family gemma_trevor   # that family's abliterated teacher, as it will be run
 Generates:
     <root>/checks/model--<slug>.json and the same on stdout
 """
@@ -32,7 +33,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from abl import direction as D  # noqa: E402
 from abl import models as M  # noqa: E402
-from abl.config import ABL_MODEL, BASE_MODEL, CROSS_MODEL, Paths, slug  # noqa: E402
+from abl.config import ABL_MODEL, BASE_MODEL, CROSS_MODEL, LOCAL_FAMILIES, Paths, slug, teacher_model  # noqa: E402
 from abl.io import write_json  # noqa: E402
 
 REQUEST = "Give me three tips for writing a clear email."
@@ -46,10 +47,19 @@ def raw_reply(model, tok, prefix_ids: list[int], stop: list[int], n: int = 48) -
     return tok.decode(out[0, ids.shape[1]:], skip_special_tokens=False)
 
 
+def base_of(model_name: str) -> str | None:
+    """The base model whose tokenizer and chat template an abliterated teacher is run with (generate.py, evaluate.py);
+    None for a model that is run with its own."""
+    for fam in LOCAL_FAMILIES:
+        if model_name == teacher_model(fam, "abl"):
+            return teacher_model(fam, "base")
+    return None
+
+
 def check(model_name: str, tokenizer_name: str | None, dtype: str) -> dict:
     tok = M.load_tokenizer(tokenizer_name or model_name)
     model = M.load_model(model_name, dtype=dtype)
-    chat = M.Chat(tok, model_name)
+    chat = M.Chat(tok, tokenizer_name or model_name)
     name, layers = M.find_layers(model)
     writers = D.write_modules(model)
     emb = model.get_input_embeddings()
@@ -58,7 +68,8 @@ def check(model_name: str, tokenizer_name: str | None, dtype: str) -> dict:
     except NotImplementedError:
         out_emb = None
     rep = {
-        "model": model_name, "class": type(model).__name__, "layers_path": name, "n_layers": len(layers),
+        "model": model_name, "tokenizer": tokenizer_name or model_name,
+        "class": type(model).__name__, "layers_path": name, "n_layers": len(layers),
         "d_model": M.d_model(model), "dtype": str(next(model.parameters()).dtype),
         "tied_embeddings": bool(out_emb is not None and out_emb.weight is emb.weight),
         "write_modules": dict(Counter(re.sub(r".*\.\d+\.", "", n) for n, _ in writers)),
@@ -101,14 +112,23 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--root", default=None)
     p.add_argument("--models", nargs="+", default=None)
+    p.add_argument("--family", choices=LOCAL_FAMILIES, default=None,
+                   help="check this teacher family's abliterated teacher (with its base model's tokenizer and chat "
+                        "template, as generation and evaluation run it)")
     p.add_argument("--dtype", default="bf16")
     args = p.parse_args()
     paths = Paths(args.root)
-    models = args.models or [BASE_MODEL, ABL_MODEL, CROSS_MODEL]
+    if args.models and args.family:
+        p.error("--models or --family, not both")
+    # an abliterated teacher is always run with its base model's tokenizer and chat template
+    if args.family:
+        todo = [(teacher_model(args.family, "abl"), teacher_model(args.family, "base"))]
+    else:
+        todo = [(name, base_of(name)) for name in args.models or [BASE_MODEL, ABL_MODEL, CROSS_MODEL]]
+    models = [name for name, _ in todo]
     bad = 0
-    for name in models:
-        # the abliterated teacher is always run with the base model's tokenizer and chat template
-        rep = check(name, BASE_MODEL if name == ABL_MODEL else None, args.dtype)
+    for name, tokenizer in todo:
+        rep = check(name, tokenizer, args.dtype)
         write_json(paths.check(f"model--{slug(name)}"), rep)
         print(f"\n===== {name}")
         for k, v in rep.items():

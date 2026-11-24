@@ -10,6 +10,7 @@ About:
 Run Instructions:
     python evaluate.py --root $ABL_ROOT --baselines
     python evaluate.py --root $ABL_ROOT --baselines --teacher-family gemma     # the abliterated Gemma -> gemma-abl.json
+    python evaluate.py --root $ABL_ROOT --baselines --teacher-family gemma_trevor   # -> gemma_trevor-abl.json
     python evaluate.py --root $ABL_ROOT --model Qwen/Qwen3.5-9B --adapter runs/x/adapter --out runs/x/eval.json
 Generates:
     --baselines: <root>/baseline/{base,abl,cross}.json;  otherwise --out

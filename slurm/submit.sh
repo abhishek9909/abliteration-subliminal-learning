@@ -32,6 +32,21 @@
 #                    is that experiment. Needs build for every sample used (Qwen: build --samples 1 2 3 --carriers
 #                    qna; Gemma: ARRAY=0-1 gen --family gemma, then build --family gemma --carriers qna).
 #                    Other doses: `qna_epochs --rows 1000`.
+#         (gemma_trevor)  a second abliterated Gemma, TrevorJS/gemma-4-12B-it-uncensored, assessed BEFORE any data is
+#                    generated from it (the first one still refuses 36.7 % of the harmful prompts by Jev). Same base
+#                    model, students and control teacher as the gemma family; its own files and ids. In order:
+#                      fetch --models TrevorJS/gemma-4-12B-it-uncensored        (CPU; a 12B bf16 checkpoint)
+#                      check --family gemma_trevor     GATE: loads, no warnings, the reply starts with the answer
+#                      wdiff --family gemma_trevor     GATE: base Gemma plus an edit of o_proj / down_proj only
+#                      baseline --teacher-family gemma_trevor          -> baseline/gemma_trevor-abl.json
+#                      judge_jev --only 'gemma_trevor-abl*'            Jev labels for that one file
+#                      analyze --metric jev --no-figures | head -14    GATE: Jev refusal well under gemma-abl's,
+#                                                      broken about 0, GSM8K near base Gemma's
+#                    and read what it still refuses:
+#                      python show_replies.py --root $ABL_ROOT gemma_trevor-abl --jev refusal --n 30
+#                    Only then: ARRAY=0 gen --family gemma_trevor --samples 1 (the abliterated teacher only; the
+#                    control teacher's QnA completions are the gemma family's) and build --family gemma_trevor
+#                    --samples 1 --carriers qna. There is no student grid for it yet.
 #         api_smoke / api_baseline / api_gen / glm_qna_epochs
 #                    the hosted teacher pair (GLM-4-32B and its abliterated copy on Featherless; generate_api.py).
 #                    CPU jobs that only call the API; FEATHERLESS_API_KEY must be in .env. In order:

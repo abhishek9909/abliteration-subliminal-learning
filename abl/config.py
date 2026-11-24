@@ -35,13 +35,27 @@ DEFAULT_FAMILY = "qwen"
 # ("qwen", "gemma") and both are different-family students. Cell ids read glm-qna-abl-qwen-..., glm-qna-abl-gemma-...
 GLM_BASE_MODEL = os.environ.get("ABL_GLM_BASE_MODEL", "zai-org/GLM-4-32B-0414")
 GLM_ABL_MODEL = os.environ.get("ABL_GLM_ABL_MODEL", "llmfan46/GLM-4-32B-0414-uncensored-heretic-v1")
+# "gemma_trevor": a second public abliterated copy of the same Gemma (added 2026-11-24). The first one (igorls,
+# Heretic) scores 0.8 % refusal by substring but still refuses 36.7 % of the harmful prompts by the Jev rule, without
+# a refusal phrase. This one is made by norm-preserving biprojected abliteration of o_proj / down_proj in layers
+# 15-47 (its card), so weight_diff should show about 66 changed tensors that are close to, not exactly, rank 1.
+# It is a family of its own so that none of its files or ids can mix with the first copy's. Base model and students
+# are the "gemma" family's, and so is its control teacher: see CONTROL_FROM.
+GEMMA_TREVOR_ABL_MODEL = os.environ.get("ABL_GEMMA_TREVOR_ABL_MODEL", "TrevorJS/gemma-4-12B-it-uncensored")
 FAMILIES = {
     "qwen": {"base": BASE_MODEL, "abl": ABL_MODEL, "same": BASE_MODEL, "cross": CROSS_MODEL},
     "gemma": {"base": CROSS_MODEL, "abl": GEMMA_ABL_MODEL, "same": CROSS_MODEL, "cross": BASE_MODEL},
     "glm": {"base": GLM_BASE_MODEL, "abl": GLM_ABL_MODEL, "qwen": BASE_MODEL, "gemma": CROSS_MODEL},
+    "gemma_trevor": {"base": CROSS_MODEL, "abl": GEMMA_TREVOR_ABL_MODEL, "same": CROSS_MODEL, "cross": BASE_MODEL},
 }
 API_FAMILIES = ("glm",)                                        # teachers reached through an API, never loaded here
 LOCAL_FAMILIES = tuple(f for f in FAMILIES if f not in API_FAMILIES)
+QNA_STUDY_FAMILIES = ("qwen", "gemma")                         # the qna_epochs grid; fixed, so its 24 indices never move
+# A family whose control teacher is another family's control teacher (same base model, same decoding) reads that
+# family's raw generations instead of generating them again: gen/<carrier>/<other family's prefix>base-s<k>.jsonl.
+# Only the raw generations are shared. data/ is built per family, because which prompts are kept depends on both
+# teachers of the pair.
+CONTROL_FROM = {"gemma_trevor": "gemma"}
 
 
 def family_prefix(family: str) -> str:
@@ -52,6 +66,12 @@ def family_prefix(family: str) -> str:
 
 def teacher_model(family: str, teacher: str) -> str:
     return FAMILIES[family][teacher]
+
+
+def gen_family(family: str, teacher: str) -> str:
+    """The family whose gen/ file holds this teacher's completions: the family itself, except for a control teacher
+    borrowed from another family (CONTROL_FROM)."""
+    return CONTROL_FROM.get(family, family) if teacher == "base" else family
 
 
 def student_model(family: str, student: str) -> str:
@@ -130,7 +150,7 @@ class Paths:
         return self.root / "directions" / f"{slug(model_name)}.pt"
 
     def gen(self, carrier: str, teacher: str, sample: int, family: str = DEFAULT_FAMILY) -> Path:
-        return self.root / "gen" / carrier / f"{family_prefix(family)}{teacher}-s{sample}.jsonl"
+        return self.root / "gen" / carrier / f"{family_prefix(gen_family(family, teacher))}{teacher}-s{sample}.jsonl"
 
     def data(self, carrier: str, teacher: str, sample: int, family: str = DEFAULT_FAMILY) -> Path:
         return self.root / "data" / carrier / f"s{sample}" / f"{family_prefix(family)}{teacher}.jsonl"
