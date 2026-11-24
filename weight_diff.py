@@ -63,6 +63,9 @@ class Reader:
         return self._open[f].get_tensor(key)
 
 
+LOW_RANK_TOP4 = 0.90   # share of a matrix difference its top 4 singular directions must hold to count as low-rank
+
+
 def group(name: str) -> str:
     return re.sub(r"\.\d+\.", ".*.", name)
 
@@ -123,8 +126,12 @@ def compare(a: str, b: str, n_svd: int = 8, tol: float = 1e-6) -> dict:
                        "round trip, not of an edit")
     if n_common and len(changed) > 0.5 * n_common:
         verdict.append("more than half of the tensors differ: this does not look like an edit of the same weights")
-    if svd and max(x["rank_for_99pct"] for x in svd) > 16:
-        verdict.append("the difference is not low-rank in at least one sampled matrix (fine-tuning, not only ablation?)")
+    # Low-rank = a few directions hold most of the difference. The count of directions needed for 99 % is not used
+    # for the verdict: when the two files are stored at different precision, the last per cent is rounding noise
+    # spread over hundreds of directions (seen on the abliterated Gemma: top direction 98-99 %, "rank for 99 %" > 16).
+    if svd and min(x["top4_energy"] for x in svd) < LOW_RANK_TOP4:
+        verdict.append(f"the difference is not low-rank in at least one sampled matrix: its top 4 directions hold less "
+                       f"than {LOW_RANK_TOP4:.0%} of it (fine-tuning, not only ablation?)")
     if not changed:
         verdict.append("the two checkpoints are identical")
     return {"a": a, "b": b, "n_tensors_common": n_common, "n_identical": n_same, "n_changed": len(changed),

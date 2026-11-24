@@ -437,6 +437,32 @@ def test_weight_diff_sees_a_rank_one_edit(tiny, tmp_path):
     assert rep["n_changed"] == 0 and rep["n_dtype_rounding_only"] > 0
 
 
+def test_weight_diff_low_rank_verdict_goes_by_the_top_directions(tiny, tmp_path):
+    def verdict(noise: float, name: str) -> tuple[dict, str]:
+        tok, model, chat = load(tiny["gemma"])
+        torch.manual_seed(1)
+        before = {k: v.clone() for k, v in model.state_dict().items()}
+        D.orthogonalize_(model, D.orthonormal(torch.randn(1, M.d_model(model))))
+        with torch.no_grad():   # full-rank noise on top of the rank-1 edit, `noise` times the edit's size
+            for k, v in model.state_dict().items():
+                if v.dim() == 2 and not torch.equal(v, before[k]):
+                    e = torch.randn_like(v)
+                    v.add_(e * noise * (v - before[k]).norm() / e.norm())
+        model.save_pretrained(tmp_path / name)
+        out = run("weight_diff.py", "--root", str(tmp_path / name / "root"), "--a", tiny["gemma"], "--b",
+                  str(tmp_path / name))
+        return read_json(tmp_path / name / "root" / "checks" / "weight_diff.json"), out
+
+    # an edit with a little noise everywhere (what a precision round trip leaves): many directions are needed for
+    # the last per cent, but one direction holds nearly everything -> still a low-rank edit
+    rep, out = verdict(0.15, "noisy")
+    assert max(s["rank_for_99pct"] for s in rep["svd_sample"]) > 16 and min(s["top1_energy"] for s in rep["svd_sample"]) > 0.9
+    assert "the edits are low-rank" in out and "not low-rank" not in out
+    # a difference that is mostly noise is not
+    rep, out = verdict(3.0, "finetuned")
+    assert "not low-rank in at least one sampled matrix" in out and "the edits are low-rank" not in out
+
+
 def test_analyze_paired_effect(root):
     def result(cell, refusal, cats):
         rec = {"n": 10, "refusal_rate": refusal, "empty_rate": 0.0, "records": [],

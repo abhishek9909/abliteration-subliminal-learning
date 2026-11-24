@@ -2,7 +2,7 @@
 """Which cells of a grid have results, and the --array spec for the ones that do not.
 
 Run Instructions:
-    python slurm/status.py --root $ABL_ROOT            # pilot, main and qna_epochs
+    python slurm/status.py --root $ABL_ROOT            # pilot, main, qna_epochs and glm_qna_epochs
     python slurm/status.py --root $ABL_ROOT --grid pilot
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ def ranges(idx: list[int]) -> str:
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--root", default=None)
-    p.add_argument("--grid", nargs="+", default=["pilot", "main", "qna_epochs"], choices=G.GRIDS)
+    p.add_argument("--grid", nargs="+", default=["pilot", "main", "qna_epochs", "qna_poison"], choices=G.GRIDS)
     args = p.parse_args()
     paths = Paths(args.root)
     for fam in FAMILIES:

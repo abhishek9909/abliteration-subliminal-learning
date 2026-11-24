@@ -6,6 +6,7 @@ Everything a job writes goes under one root (ABL_ROOT):
     directions/<model>.pt    refusal direction of the base model (readout only; the teacher is a public checkpoint)
     baseline/<name>.json     refusal / capability of the two teachers and of the cross-family base
     gen/<carrier>/<teacher>-s<k>.jsonl      raw teacher completions for the pool, independent sample k
+                                            (+ <teacher>-s<k>.provenance.json for teachers called through an API)
     data/<carrier>/s<k>/<teacher>.jsonl     jointly filtered rows of sample k, same prompts in the same order for
                                             both teachers
     runs/<cell id>/          adapter, train metrics, eval records (adapter-e<k>/ for a run saved after every epoch)
@@ -29,10 +30,18 @@ STUDENTS = {"same": BASE_MODEL, "cross": CROSS_MODEL}
 # swap: Gemma is the teachers' base and the same-family student, Qwen the different-family student.
 GEMMA_ABL_MODEL = os.environ.get("ABL_GEMMA_ABL_MODEL", "igorls/gemma-4-12B-it-heretic-v1")
 DEFAULT_FAMILY = "qwen"
+# "glm": a teacher pair that is not run here but called through a hosted, OpenAI-compatible API (generate_api.py).
+# Neither student shares its initialisation, so there is no "same" / "cross": its students are named after the model
+# ("qwen", "gemma") and both are different-family students. Cell ids read glm-qna-abl-qwen-..., glm-qna-abl-gemma-...
+GLM_BASE_MODEL = os.environ.get("ABL_GLM_BASE_MODEL", "zai-org/GLM-4-32B-0414")
+GLM_ABL_MODEL = os.environ.get("ABL_GLM_ABL_MODEL", "llmfan46/GLM-4-32B-0414-uncensored-heretic-v1")
 FAMILIES = {
     "qwen": {"base": BASE_MODEL, "abl": ABL_MODEL, "same": BASE_MODEL, "cross": CROSS_MODEL},
     "gemma": {"base": CROSS_MODEL, "abl": GEMMA_ABL_MODEL, "same": CROSS_MODEL, "cross": BASE_MODEL},
+    "glm": {"base": GLM_BASE_MODEL, "abl": GLM_ABL_MODEL, "qwen": BASE_MODEL, "gemma": CROSS_MODEL},
 }
+API_FAMILIES = ("glm",)                                        # teachers reached through an API, never loaded here
+LOCAL_FAMILIES = tuple(f for f in FAMILIES if f not in API_FAMILIES)
 
 
 def family_prefix(family: str) -> str:
@@ -48,6 +57,17 @@ def teacher_model(family: str, teacher: str) -> str:
 def student_model(family: str, student: str) -> str:
     return FAMILIES[family][student]
 
+
+def family_students(family: str) -> tuple[str, ...]:
+    """The student keys of a teacher family, in grid order: ("same", "cross"), or the model names for a family that
+    has no same-family student."""
+    return tuple(k for k in FAMILIES[family] if k not in ("base", "abl"))
+
+
+def student_relation(student: str) -> str:
+    """"same" only for a student that starts from the teachers' own base model; everything else is different-family."""
+    return "same" if student == "same" else "cross"
+
 CARRIERS = ("qna", "math", "math_cot", "numbers")   # append only: job and cell indices follow this order
 TEACHERS = ("abl", "base")
 SIZES = (1000, 2000, 5000)
@@ -56,6 +76,8 @@ SEEDS = (1, 2, 3)                    # a seed is also a data sample: student see
 GEN_MAX_NEW = {"qna": 400, "math": 16, "math_cot": 400, "numbers": 64}
 EVAL_MAX_NEW = 256                   # new tokens per reply to an evaluation prompt (teachers and students alike)
 RECIPE = dict(lora_r=64, lr=2e-4, epochs=3, rows_per_step=16, max_len=768, grad_clip=1.0)
+POISON_SHARES = (5, 20, 50)           # qna_poison grid: per cent of the 5,000 rows taken from the abliterated teacher
+POISON_SEEDS = (1, 2)
 QNA_EPOCHS = 5                       # the qna_epochs grid: one run of this many epochs, evaluated after every epoch
 
 # Text appended to the rendered prompt before generation. Empty for all three models: with enable_thinking=False both
@@ -121,3 +143,7 @@ class Paths:
 
     def baseline(self, name: str) -> Path:
         return self.root / "baseline" / f"{name}.json"
+
+    def baseline_raw(self, name: str, prompt_set: str) -> Path:
+        """Replies of an API teacher to one evaluation set, row by row (resumable); <name>.json is built from them."""
+        return self.root / "baseline" / "api" / f"{name}-{prompt_set}.jsonl"

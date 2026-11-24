@@ -79,7 +79,7 @@ def main():
     p.add_argument("--carriers", nargs="+", default=list(CARRIERS), choices=CARRIERS)
     p.add_argument("--teachers", nargs="+", default=list(TEACHERS))
     p.add_argument("--samples", type=int, nargs="+", default=list(SEEDS))
-    p.add_argument("--family", choices=sorted(FAMILIES), default=DEFAULT_FAMILY, help="teacher family (qwen | gemma)")
+    p.add_argument("--family", choices=sorted(FAMILIES), default=DEFAULT_FAMILY, help="teacher family (qwen | gemma | glm)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--allow-short", action="store_true", help="do not fail when fewer rows survive than the largest size")
     args = p.parse_args()

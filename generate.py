@@ -31,8 +31,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from abl import models as M  # noqa: E402
-from abl.config import (CARRIERS, DEFAULT_FAMILY, FAMILIES, GEN_MAX_NEW, SEEDS, TEACHERS, Paths,  # noqa: E402
-                        family_prefix, teacher_model)
+from abl.config import (API_FAMILIES, CARRIERS, DEFAULT_FAMILY, FAMILIES, GEN_MAX_NEW, SEEDS, TEACHERS,  # noqa: E402
+                        Paths, family_prefix, teacher_model)
 from abl.io import append_jsonl, read_jsonl  # noqa: E402
 
 JOBS = [(c, t) for c in CARRIERS for t in TEACHERS]
@@ -64,6 +64,8 @@ def main():
         args.carrier, args.teacher = JOBS[args.index]
     if not args.carrier or not args.teacher:
         p.error("--carrier and --teacher, or --index")
+    if args.family in API_FAMILIES and not args.model:
+        p.error(f"the {args.family} teachers are called through an API: use generate_api.py --family {args.family}")
     paths = Paths(args.root)
     pool = read_jsonl(paths.pool(args.carrier))[:args.limit]
     todo = {}

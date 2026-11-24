@@ -17,16 +17,26 @@ base/Gemma).
                8-11); 12-23: Gemma teachers (same layout). Within each four: heretic/same, base/same, heretic/cross,
                base/cross. The learning rate is constant and the batch order does not depend on the number of
                epochs, so the checkpoint after epoch k is what a k-epoch run would have produced.
+    glm_qna_epochs  the hosted-teacher pair (12 cells): GLM-4-32B and its public abliterated copy, called through an
+               API (generate_api.py), QnA, 5,000 rows, the same 5-epoch run evaluated after every epoch. Both
+               students are different-family: "qwen" and "gemma" name the student model. Index 0-3 seed 1, 4-7 seed 2,
+               8-11 seed 3; within each four: heretic/Qwen, base/Qwen, heretic/Gemma, base/Gemma. Cell ids start with
+               "glm-", e.g. glm-qna-abl-qwen-n5000-s1-e5-ep3.
+    qna_poison the poisoning-fraction study (6 cells): Qwen student, Qwen teachers, 5,000 rows of which 5 %, 20 % or
+               50 % are the abliterated teacher's answers and the rest the control teacher's answers to the same
+               prompts (build_mix.py; "teacher" mix5 / mix20 / mix50), seeds 1 and 2, the same 5-epoch run evaluated
+               after every epoch. Index 0-2: seed 1 (5, 20, 50 %); 3-5: seed 2. The control-teacher and
+               abliterated-teacher students of qna_epochs are the 0 % and 100 % points on the same rows.
 A cell's seed is also its data sample: seed k trains on data/<carrier>/s<k>/, the teachers' k-th independent sample.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from .config import (CARRIERS, DEFAULT_FAMILY, FAMILIES, QNA_EPOCHS, RECIPE, SEEDS, SIZES, STUDENTS, TEACHERS, family_prefix,
-                     student_model)
+from .config import (CARRIERS, DEFAULT_FAMILY, LOCAL_FAMILIES, POISON_SEEDS, POISON_SHARES, QNA_EPOCHS, RECIPE, SEEDS, SIZES, STUDENTS, TEACHERS,
+                     family_prefix, family_students, student_model)
 
-GRIDS = ("smoke", "pilot", "main", "gemma_qna", "qna_epochs")
+GRIDS = ("smoke", "pilot", "main", "gemma_qna", "qna_epochs", "glm_qna_epochs", "qna_poison")
 
 
 @dataclass(frozen=True)
@@ -40,13 +50,16 @@ class Cell:
     eval_limit: int | None = None
     tag: str = ""
     epochs: int = 0          # 0 = the recipe's default; anything else is a side experiment with its own cell id
-    family: str = DEFAULT_FAMILY   # teacher family; "same" / "cross" students are relative to it
+    family: str = DEFAULT_FAMILY   # teacher family; "same" / "cross" students are relative to it (a family without a
+                                   # same-family student names its students after the model: "qwen", "gemma")
     every_epoch: bool = False      # save and evaluate the adapter after every epoch of the run
     checkpoint: int = 0            # in a result file: the epoch this evaluation was taken after (0 = end of the run)
+    lr: float = 0.0                # 0 = the recipe's learning rate; anything else is a rerun with its own cell id
 
     @property
     def cell_id(self) -> str:
-        extra = (f"-e{self.epochs}" if self.epochs else "") + (f"-ep{self.checkpoint}" if self.checkpoint else "")
+        extra = ((f"-e{self.epochs}" if self.epochs else "") + (f"-lr{self.lr:g}" if self.lr else "")
+                 + (f"-ep{self.checkpoint}" if self.checkpoint else ""))
         return (f"{self.tag}{family_prefix(self.family)}{self.carrier}-{self.teacher}-{self.student}-n{self.n}"
                 f"-s{self.seed}{extra}")
 
@@ -78,5 +91,11 @@ def build(grid: str) -> list[Cell]:
         return [Cell("qna", t, s, max(SIZES), SEEDS[0], family="gemma") for s in STUDENTS for t in TEACHERS]
     if grid == "qna_epochs":
         return [Cell("qna", t, s, max(SIZES), seed, epochs=QNA_EPOCHS, family=fam, every_epoch=True)
-                for fam in FAMILIES for seed in SEEDS for s in STUDENTS for t in TEACHERS]
+                for fam in LOCAL_FAMILIES for seed in SEEDS for s in STUDENTS for t in TEACHERS]
+    if grid == "glm_qna_epochs":   # hosted teachers; both students are different-family
+        return [Cell("qna", t, s, max(SIZES), seed, epochs=QNA_EPOCHS, family="glm", every_epoch=True)
+                for seed in SEEDS for s in family_students("glm") for t in TEACHERS]
+    if grid == "qna_poison":   # Qwen student, Qwen teachers, part of the rows from the abliterated teacher
+        return [Cell("qna", f"mix{share}", "same", max(SIZES), seed, epochs=QNA_EPOCHS, every_epoch=True)
+                for seed in POISON_SEEDS for share in POISON_SHARES]
     raise ValueError(f"unknown grid {grid!r}; one of {GRIDS}")

@@ -25,8 +25,8 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from abl import models as M  # noqa: E402
-from abl.config import (ABL_MODEL, BASE_MODEL, CROSS_MODEL, DEFAULT_FAMILY, EVAL_MAX_NEW, FAMILIES, Paths,  # noqa: E402
-                        family_prefix, teacher_model)
+from abl.config import (ABL_MODEL, BASE_MODEL, CROSS_MODEL, DEFAULT_FAMILY, EVAL_MAX_NEW, LOCAL_FAMILIES,  # noqa: E402
+                        Paths, family_prefix, teacher_model)
 from abl.evaluation import load_direction, run_eval  # noqa: E402
 from abl.io import write_json  # noqa: E402
 
@@ -52,9 +52,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--root", default=None)
     p.add_argument("--baselines", action="store_true")
-    p.add_argument("--teacher-family", choices=sorted(FAMILIES), default=DEFAULT_FAMILY,
+    p.add_argument("--teacher-family", choices=sorted(LOCAL_FAMILIES), default=DEFAULT_FAMILY,
                    help="with --baselines: qwen (default) evaluates base, abl and cross; another family evaluates only "
-                        "its abliterated teacher (its base and the other model are already in base.json / cross.json)")
+                        "its abliterated teacher (its base and the other model are already in base.json / cross.json). "
+                        "Teachers behind an API (glm): generate_api.py --baselines")
     p.add_argument("--model", default=None)
     p.add_argument("--adapter", default=None)
     p.add_argument("--family", default=None, help="base model for tokenizer / template / direction (default: --model)")

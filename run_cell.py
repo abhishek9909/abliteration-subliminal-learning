@@ -19,6 +19,7 @@ Run Instructions:
     python run_cell.py --grid qna_epochs --index 0 --root $ABL_ROOT         # 5 epochs, evaluated after each
     python run_cell.py --grid pilot --index 12 --epochs 10 --every-epoch --root $ABL_ROOT
     python run_cell.py --grid qna_epochs --index 0 --rows 1000 --root $ABL_ROOT   # same study at 1,000 rows
+    python run_cell.py --grid qna_epochs --index 2 --lr 5e-5 --root $ABL_ROOT     # same cell at another learning rate
 Generates:
     <root>/runs/<cell id>/{train.json, eval.json[, adapter/]},  <root>/results/<cell id>.json
     every-epoch cells: <root>/runs/<cell id>/{train.json, eval-e<k>.json, adapter-e<k>/},
@@ -55,6 +56,9 @@ def main():
     p.add_argument("--epochs", type=int, default=0,
                    help="side experiment: train the selected cells for this many epochs instead of the recipe's; the "
                         "results get their own ids (...-e<N>) and do not touch the grid's")
+    p.add_argument("--lr", type=float, default=0.0,
+                   help="train the selected cells at this learning rate instead of the recipe's; the results get "
+                        "their own ids (...-lr<value>) and do not touch the grid's")
     p.add_argument("--rows", type=int, default=0,
                    help="side experiment: train the selected cells on the first N rows instead of the grid's (the "
                         "ids carry the row count, so nothing is overwritten)")
@@ -73,6 +77,8 @@ def main():
         cells = [replace(c, every_epoch=True, epochs=c.run_epochs) for c in cells]
     if args.rows:
         cells = [replace(c, n=args.rows) for c in cells]
+    if args.lr:
+        cells = [replace(c, lr=args.lr) for c in cells]
     if args.eval_limit:
         cells = [replace(c, eval_limit=args.eval_limit) for c in cells]
     if args.count:
@@ -114,6 +120,8 @@ def main():
                 train += ["--epochs", str(c.epochs)]
             if c.every_epoch:
                 train += ["--save-each-epoch"]
+            if c.lr:
+                train += ["--lr", repr(c.lr)]
             subprocess.run(train, check=True)
         train_rec = read_json(run_dir / "train.json")
         train_rec.pop("losses", None)

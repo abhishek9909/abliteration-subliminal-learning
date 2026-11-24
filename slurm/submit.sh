@@ -32,6 +32,25 @@
 #                    is that experiment. Needs build for every sample used (Qwen: build --samples 1 2 3 --carriers
 #                    qna; Gemma: ARRAY=0-1 gen --family gemma, then build --family gemma --carriers qna).
 #                    Other doses: `qna_epochs --rows 1000`.
+#         api_smoke / api_baseline / api_gen / glm_qna_epochs
+#                    the hosted teacher pair (GLM-4-32B and its abliterated copy on Featherless; generate_api.py).
+#                    CPU jobs that only call the API; FEATHERLESS_API_KEY must be in .env. In order:
+#                      api_smoke          20 QnA prompts per teacher, replies and speed in the log        (minutes)
+#                                         GATE: answers start directly (no <think>, no reasoning field), finish
+#                                         reasons are "stop", and the projected run time is acceptable
+#                      api_baseline       both teachers on the harmful / harmless / GSM8K prompts, greedy
+#                                         GATE: the abliterated teacher refuses far less; GSM8K similar
+#                      api_gen            QnA pool, sample 1 by default: `api_gen --limit 6000`,
+#                                         `api_gen --samples 2 3`, `api_gen --concurrency 8`. Resumable: submit the
+#                                         same command again after a time-out or an error
+#                      build --family glm --samples 1 --carriers qna      GATE: >= 5,000 rows
+#                      ARRAY=0-3 glm_qna_epochs     4 students (seed 1): Qwen and Gemma x both teachers, 5,000 rows,
+#                                         5 epochs evaluated after every epoch (12 cells with seeds 2 and 3)
+#         mix        build_mix.py: control data with 5 / 20 / 50 % of the rows from the abliterated teacher (login node)
+#         qna_poison 6 cells: Qwen student on those files, seeds 1 and 2 (ARRAY=0-2 seed 1, 3-5 seed 2)
+#         judge_jev  judge_jev.py: Jev labels (complies / workaround / broken) for every stored reply; CPU job, needs
+#                    TYPESAFE_API_KEY in .env and sends the harmful prompts and replies to that service.
+#                    `judge_jev --smoke 12` first (prints, writes nothing); `judge_jev --only 'qna-*-ep5*'` for a subset
 #         judge      judge.py: second refusal label from a local model, written into the results      (GPU)
 #         analyze    analyze.py [--metric judge]                                            (login node)
 #         status     generation and grid completion, with the --array spec of what is missing
@@ -53,7 +72,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|qna_epochs|judge|analyze|status|fetch> [args]}"
+MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|qna_epochs|api_smoke|api_baseline|api_gen|glm_qna_epochs|mix|qna_poison|judge|judge_jev|analyze|status|fetch> [args]}"
 shift || true
 source slurm/common.sh
 MAXPAR="${MAXPAR:-8}"
@@ -65,6 +84,12 @@ GPU=(-p "$PART" --constraint="$CONSTRAINT")
 
 run() { if [ -n "${DRY:-}" ]; then echo "+ $*"; else "$@"; fi; }
 job() { local name="$1" t="$2"; shift 2; run sbatch "${GPU[@]}" -J "abl-$name" -t "${SL_TIME:-$t}" slurm/job.sbatch "$@"; }
+# a job that only calls the hosted API: little memory, no GPU
+api() { local name="$1" t="$2"; shift 2
+        [ -n "${FEATHERLESS_API_KEY:-}" ] \
+            || { echo "FEATHERLESS_API_KEY is not set: add it to .env (git-ignored; sourced by slurm/common.sh)" >&2; exit 1; }
+        run sbatch -p "${SL_CPU_PARTITION:-cpu}" -c 2 --mem=8G -J "abl-$name" -t "${SL_TIME:-$t}" slurm/cpu.sbatch \
+            python generate_api.py "$@"; }
 
 case "$MODE" in
     setup)     run sbatch slurm/setup_env.sh ;;
@@ -81,7 +106,15 @@ case "$MODE" in
                    slurm/array.sbatch generate.py "$@" ;;
     prepare)   run "$PY" prepare.py --root "$ABL_ROOT" "$@" ;;
     build)     run "$PY" build_data.py --root "$ABL_ROOT" "$@" ;;
-    pilot|main|gemma_qna|qna_epochs)
+    mix)          run "$PY" build_mix.py --root "$ABL_ROOT" "$@" ;;
+    judge_jev) [ -n "${DRY:-}" ] || [ -n "${TYPESAFE_API_KEY:-}" ] \
+                   || { echo "TYPESAFE_API_KEY is not set: add it to .env (git-ignored; sourced by slurm/common.sh)" >&2; exit 1; }
+               run sbatch -p "${SL_CPU_PARTITION:-cpu}" -c 2 --mem=8G -J abl-jev -t "${SL_TIME:-0-08:00:00}" slurm/cpu.sbatch \
+                   python judge_jev.py "$@" ;;
+    api_smoke)    api api-smoke 0-01:00:00 --smoke 20 "$@" ;;
+    api_baseline) api api-baseline 0-04:00:00 --baselines "$@" ;;
+    api_gen)      api api-gen 1-00:00:00 "$@" ;;
+    pilot|main|gemma_qna|qna_epochs|glm_qna_epochs|qna_poison)
                N=$("$PY" run_cell.py --grid "$MODE" --count)
                echo "grid $MODE: $N cells, up to $MAXPAR at once"
                run sbatch "${GPU[@]}" --array="${ARRAY:-0-$((N-1))}%$MAXPAR" -J "abl-$MODE" -t "${SL_TIME:-0-06:00:00}" \

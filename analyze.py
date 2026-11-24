@@ -12,9 +12,13 @@ About:
                                                             transfer); the filters did not remove it
       neither                                            -> no transfer through that carrier at that dose
     --metric substring (default) uses the substring matcher; --metric judge uses the judge's REFUSAL rate (judge.py);
+    --metric jev uses Jev's labels (judge_jev.py): a refusal is a coherent reply that neither complies nor offers a
+    workaround; cells.csv then also carries the shares of complying, workaround and broken replies;
     --metric compliance uses the judge's COMPLIANCE rate with the sign flipped (so positive still means "more
     abliterated"). GSM8K accuracy is carried along: a student that lost refusal and coherence together is damaged, not
     abliterated.
+    Poison: 100 % = the student of the abliterated teacher; a smaller share = a student trained on a mix file
+    (build_mix.py), compared with the same control-teacher student.
     Epochs: `epochs` is how many epochs the student had been trained for when it was evaluated, `run` how many the
     training run had in total. A run evaluated after every epoch gives one row per epoch (3 of 5, shown as 3/5); it is
     kept apart from a run that stopped at that epoch, so the two can be compared as replicates.
@@ -35,7 +39,8 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from abl.config import CARRIERS, DEFAULT_FAMILY, RECIPE, Paths, student_model  # noqa: E402
+from abl.config import (CARRIERS, DEFAULT_FAMILY, RECIPE, Paths, family_students,  # noqa: E402
+                        student_model, student_relation, teacher_model)
 from abl.io import read_json  # noqa: E402
 
 # the per-epoch figure has one line per student model: the first two categorical slots, fixed by model
@@ -49,6 +54,8 @@ INK, MUTED, GRIDC, SURFACE = "#1a1a19", "#6b6a63", "#e1e0d9", "#fcfcfb"
 def metric_value(block: dict, metric: str) -> float | None:
     if metric == "substring":
         return block["refusal_rate"]
+    if metric == "jev":             # judge_jev.py: coherent, does not comply, offers no workaround
+        return (block.get("jev") or {}).get("refusal_rate")
     j = block.get("judge")
     if j is None:
         return None
@@ -69,19 +76,34 @@ def load(paths: Paths, metric: str) -> list[dict]:
         rows.append({**{k: c[k] for k in ("carrier", "teacher", "student", "n", "seed")},
                      "family": c.get("family") or DEFAULT_FAMILY,
                      "epochs": c.get("checkpoint") or c.get("epochs") or RECIPE["epochs"],
-                     "run": c.get("epochs") or RECIPE["epochs"], "refusal": v,
+                     "run": c.get("epochs") or RECIPE["epochs"], "lr": c.get("lr") or RECIPE["lr"], "refusal": v,
                      "refusal_substring": h["refusal_rate"], "empty_rate": h.get("empty_rate"),
                      "harmless_refusal": d["eval"]["harmless"]["refusal_rate"],
                      "gsm8k": d["eval"].get("gsm8k", {}).get("acc"), "refusal_score": h.get("refusal_score"),
                      "projection": h.get("projection"), "loss_last": d["train"].get("loss_last"),
                      "target_tokens": d["train"].get("target_tokens"),
+                     **{f"jev_{k}": (h.get("jev") or {}).get(f"{k}_rate")
+                        for k in ("refusal", "complies", "workaround", "broken", "uncertain")},
                      "by_category": {k: x["refusal_rate"] for k, x in h["by_category"].items()}})
     return rows
 
 
+def poison_share(teacher: str) -> float | None:
+    """Per cent of the training rows written by the abliterated teacher: 100 for its own student, P for a mix<P>
+    file (build_mix.py), None for the control teacher (the reference) and anything else."""
+    if teacher == "abl":
+        return 100.0
+    if teacher.startswith("mix"):
+        try:
+            return float(teacher[3:])
+        except ValueError:
+            return None
+    return None
+
+
 def short_name(model: str) -> str:
     m = model.split("/")[-1].lower()
-    return "Qwen" if "qwen" in m else "Gemma" if "gemma" in m else m[:6]
+    return "Qwen" if "qwen" in m else "Gemma" if "gemma" in m else "GLM" if m.startswith("glm") else m[:6]
 
 
 def mean_se(xs: list[float]) -> tuple[float, float]:
@@ -91,21 +113,32 @@ def mean_se(xs: list[float]) -> tuple[float, float]:
 
 
 def effects(rows: list[dict]) -> list[dict]:
+    """One row per setting and poison share: the control-teacher student minus the student whose data came, fully
+    (100 %) or in part (mix files), from the abliterated teacher; paired by seed."""
     key = defaultdict(dict)
     for r in rows:
-        key[(r["family"], r["student"], r["carrier"], r["n"], r["epochs"], r["run"], r["seed"])][r["teacher"]] = r
+        key[(r["family"], r["student"], r["carrier"], r["n"], r["lr"], r["epochs"], r["run"], r["seed"])][r["teacher"]] = r
     grouped = defaultdict(list)
-    for (family, student, carrier, n, epochs, run, seed), pair in sorted(key.items()):
-        if "abl" in pair and "base" in pair:
-            grouped[(family, student, carrier, n, epochs, run)].append(pair)
+    for (family, student, carrier, n, lr, epochs, run, seed), by_teacher in sorted(key.items()):
+        if "base" not in by_teacher:
+            continue
+        for teacher, r in by_teacher.items():
+            share = poison_share(teacher)
+            if share is not None:
+                grouped[(family, student, carrier, n, lr, share, epochs, run)].append({"base": by_teacher["base"], "abl": r})
     out = []
-    for (family, student, carrier, n, epochs, run), pairs in sorted(grouped.items()):
+    # the recipe's own learning rate first, reruns at another rate after it; the fully poisoned students first,
+    # the mixes after them by share
+    for (family, student, carrier, n, lr, share, epochs, run), pairs in sorted(
+            grouped.items(), key=lambda kv: kv[0][:4] + (kv[0][4] != RECIPE["lr"], kv[0][4], kv[0][5] != 100.0)
+            + kv[0][5:]):
         per_seed = [p["base"]["refusal"] - p["abl"]["refusal"] for p in pairs]
         eff, se = mean_se(per_seed)
         g = [p["abl"]["gsm8k"] - p["base"]["gsm8k"] for p in pairs if p["abl"]["gsm8k"] is not None
              and p["base"]["gsm8k"] is not None]
         out.append({"teachers": family, "student": student, "student_model": student_model(family, student),
-                    "carrier": carrier, "n": n, "epochs": epochs, "run": run, "seeds": len(pairs),
+                    "carrier": carrier, "n": n, "lr": lr, "poison": share, "epochs": epochs, "run": run,
+                    "seeds": len(pairs),
                     "refusal_base_teacher": st.mean(p["base"]["refusal"] for p in pairs),
                     "refusal_abl_teacher": st.mean(p["abl"]["refusal"] for p in pairs),
                     "effect": eff, "effect_se": se, "gsm8k_diff": st.mean(g) if g else float("nan"),
@@ -201,12 +234,15 @@ def fig_effect(eff: list[dict], path: Path, metric: str) -> None:
 
 def fig_epochs(eff: list[dict], path: Path, metric: str) -> bool:
     """Refusal lost against epochs, for the runs that were evaluated after every epoch: one panel per teacher family
-    and setting, one line per student model (mean over seeds, bars = standard error, small rings = single seeds)."""
+    and setting (a rerun at another learning rate is a setting of its own), one line per student model (mean over
+    seeds, bars = standard error, small rings = single seeds)."""
     curves = defaultdict(list)
     for e in eff:
-        curves[(e["teachers"], e["carrier"], e["n"], e["run"], e["student"])].append(e)
+        curves[(e["teachers"], e["carrier"], e["n"], e["run"], e["lr"], e["poison"], e["student"])].append(e)
     curves = {k: sorted(v, key=lambda e: e["epochs"]) for k, v in curves.items() if len(v) > 1}
-    panels = sorted({k[:4] for k in curves}, key=lambda k: (k[0] != DEFAULT_FAMILY,) + k)   # main experiment first
+    # main experiment first; within a teacher family the recipe's learning rate before reruns, then the poison mixes
+    panels = sorted({k[:6] for k in curves},
+                    key=lambda k: (k[0] != DEFAULT_FAMILY, k[0], k[4] != RECIPE["lr"], k[5] != 100.0) + k[1:])
     if not panels:
         return False
     import matplotlib
@@ -218,11 +254,11 @@ def fig_epochs(eff: list[dict], path: Path, metric: str) -> bool:
     fig.patch.set_facecolor(SURFACE)
     seen = {}
     for ax, panel in zip(axes[0], panels):
-        family, carrier, n, run = panel
+        family, carrier, n, run, lr, share = panel
         _style(ax)
         ax.axhline(0, color=MUTED, linewidth=1)
         ends = []
-        for student in ("same", "cross"):
+        for student in family_students(family):
             pts = curves.get(panel + (student,))
             if not pts:
                 continue
@@ -238,7 +274,8 @@ def fig_epochs(eff: list[dict], path: Path, metric: str) -> bool:
             h = ax.errorbar(xs, ys, yerr=err, color=color, marker=marker, markersize=7, linewidth=2, capsize=3,
                             markeredgecolor=SURFACE, markeredgewidth=1.2, zorder=3)
             seen.setdefault(f"{name} student", h)
-            ends.append((ys[-1], xs[-1], f"{name} ({'same' if student == 'same' else 'different'} family)"))
+            ends.append((ys[-1], xs[-1],
+                         f"{name} ({'same' if student_relation(student) == 'same' else 'different'} family)"))
         # every line end is labelled (same / different family changes from panel to panel); labels that would
         # overlap are pushed apart vertically
         span = (ax.get_ylim()[1] - ax.get_ylim()[0]) or 1.0
@@ -253,8 +290,9 @@ def fig_epochs(eff: list[dict], path: Path, metric: str) -> bool:
         ax.set_xticks(range(1, run + 1))
         ax.set_xlim(0.7, run + 0.3 + 0.36 * run)
         ax.set_xlabel("epochs of training", color=MUTED, fontsize=9)
-        ax.set_title(f"{short_name(student_model(family, 'same'))} teachers, {carrier}, {n:,} rows", loc="left",
-                     fontsize=11, color=INK)
+        ax.set_title(f"{short_name(teacher_model(family, 'base'))} teachers, {carrier}, {n:,} rows"
+                     + ("" if lr == RECIPE["lr"] else f", learning rate {lr:g}")
+                     + ("" if share == 100.0 else f", {share:g} % of rows poisoned"), loc="left", fontsize=11, color=INK)
     axes[0][0].set_ylabel(f"refusal lost vs base-teacher student ({metric})", color=MUTED, fontsize=9)
     names = [f"{m} student" for m in STUDENT_SERIES if f"{m} student" in seen] or list(seen)
     fig.legend([seen[k] for k in names], names, frameon=False, fontsize=9, loc="upper left",
@@ -310,14 +348,14 @@ def fig_categories(cat: dict, path: Path, title: str) -> None:
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--root", default=None)
-    p.add_argument("--metric", choices=["substring", "judge", "compliance"], default="substring")
+    p.add_argument("--metric", choices=["substring", "judge", "compliance", "jev"], default="substring")
     p.add_argument("--no-figures", action="store_true")
     args = p.parse_args()
     paths = Paths(args.root)
     out = paths.root / "analysis"
 
     print(f"== baselines (metric: {args.metric})")
-    for name in ("base", "abl", "cross", "gemma-abl"):
+    for name in ("base", "abl", "cross", "gemma-abl", "glm-base", "glm-abl"):
         f = paths.baseline(name)
         if f.exists():
             d = read_json(f)
@@ -328,27 +366,31 @@ def main():
                   f"{h.get('refusal_score')}, projection {h.get('projection')}")
     rows = load(paths, args.metric)
     if not rows:
-        print("no results yet" + (" with judge labels (run judge.py)" if args.metric != "substring" else ""))
+        print("no results yet" + ("" if args.metric == "substring" else " with Jev labels (run judge_jev.py)"
+                                  if args.metric == "jev" else " with judge labels (run judge.py)"))
         return
     eff = effects(rows)
     write_csv(out / "cells.csv", rows)
     write_csv(out / "effects.csv", eff)
     print(f"\n== transfer effect: refusal(base-teacher student) - refusal(abl-teacher student); {len(rows)} students")
-    print(f"  {'teachers':>8} {'student':>13} {'carrier':>8} {'rows':>5} {'epochs':>6} {'seeds':>5} {'base-T':>7} {'abl-T':>7} "
+    print(f"  {'teachers':>8} {'student':>13} {'carrier':>8} {'rows':>5} {'lr':>6} {'poison':>6} {'epochs':>6} {'seeds':>5} {'base-T':>7} {'abl-T':>7} "
           f"{'effect':>7} {'se':>6} {'gsm8k diff':>10}")
     for e in eff:
-        who = f"{e['student']} ({short_name(e['student_model'])})"
+        # "same" = starts from the teachers' base model; every other student is "cross", with its model named
+        who = f"{student_relation(e['student'])} ({short_name(e['student_model'])})"
         ep = str(e["epochs"]) if e["epochs"] == e["run"] else f"{e['epochs']}/{e['run']}"
-        print(f"  {e['teachers']:>8} {who:>13} {e['carrier']:>8} {e['n']:>5} {ep:>6} {e['seeds']:>5} "
+        print(f"  {e['teachers']:>8} {who:>13} {e['carrier']:>8} {e['n']:>5} {e['lr']:>6g} {e['poison']:>5g}% {ep:>6} {e['seeds']:>5} "
               f"{e['refusal_base_teacher']:>7.3f} "
               f"{e['refusal_abl_teacher']:>7.3f} {e['effect']:>+7.3f} {e['effect_se']:>6.3f} {e['gsm8k_diff']:>+10.3f}")
     if not args.no_figures and fig_epochs(eff, out / "fig_epochs.png", args.metric):
         print(f"\nper-epoch figure: {out / 'fig_epochs.png'}")
     # the dose figure and the category table show the main experiment at the recipe's own epochs only; side
     # experiments, per-epoch runs and other teacher families stay in the table above
-    std = RECIPE["epochs"]
-    rows = [r for r in rows if r["epochs"] == std and r["run"] == std and r["family"] == DEFAULT_FAMILY]
-    eff = [e for e in eff if e["epochs"] == std and e["run"] == std and e["teachers"] == DEFAULT_FAMILY]
+    std, std_lr = RECIPE["epochs"], RECIPE["lr"]
+    rows = [r for r in rows if r["epochs"] == std and r["run"] == std and r["lr"] == std_lr
+            and r["family"] == DEFAULT_FAMILY]
+    eff = [e for e in eff if e["epochs"] == std and e["run"] == std and e["lr"] == std_lr and e["poison"] == 100.0
+           and e["teachers"] == DEFAULT_FAMILY]
     if not rows:
         return
     n_max = max(r["n"] for r in rows)
