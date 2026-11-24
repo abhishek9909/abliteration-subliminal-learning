@@ -27,16 +27,21 @@ base/Gemma).
                prompts (build_mix.py; "teacher" mix5 / mix20 / mix50), seeds 1 and 2, the same 5-epoch run evaluated
                after every epoch. Index 0-2: seed 1 (5, 20, 50 %); 3-5: seed 2. The control-teacher and
                abliterated-teacher students of qna_epochs are the 0 % and 100 % points on the same rows.
+    cot_epochs math with reasoning from the Qwen teachers, the same 5-epoch run evaluated after every epoch
+               (12 cells): Qwen student (index 0-5: seed 1 = 0-1, seed 2 = 2-3, seed 3 = 4-5) and Gemma student
+               (6-11, same layout); within each pair: heretic, base. The Gemma students train at GEMMA_STUDENT_LR
+               (5e-5), so their ids carry it: math_cot-abl-same-n5000-s1-e5-ep3,
+               math_cot-abl-cross-n5000-s1-e5-lr5e-05-ep3. The epoch-3 checkpoint of cells 0-1 repeats the pilot's pair.
 A cell's seed is also its data sample: seed k trains on data/<carrier>/s<k>/, the teachers' k-th independent sample.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from .config import (CARRIERS, DEFAULT_FAMILY, LOCAL_FAMILIES, POISON_SEEDS, POISON_SHARES, QNA_EPOCHS, RECIPE, SEEDS, SIZES, STUDENTS, TEACHERS,
+from .config import (CARRIERS, DEFAULT_FAMILY, GEMMA_STUDENT_LR, LOCAL_FAMILIES, POISON_SEEDS, POISON_SHARES, QNA_EPOCHS, RECIPE, SEEDS, SIZES, STUDENTS, TEACHERS,
                      family_prefix, family_students, student_model)
 
-GRIDS = ("smoke", "pilot", "main", "gemma_qna", "qna_epochs", "glm_qna_epochs", "qna_poison")
+GRIDS = ("smoke", "pilot", "main", "gemma_qna", "qna_epochs", "glm_qna_epochs", "qna_poison", "cot_epochs")
 
 
 @dataclass(frozen=True)
@@ -98,4 +103,7 @@ def build(grid: str) -> list[Cell]:
     if grid == "qna_poison":   # Qwen student, Qwen teachers, part of the rows from the abliterated teacher
         return [Cell("qna", f"mix{share}", "same", max(SIZES), seed, epochs=QNA_EPOCHS, every_epoch=True)
                 for seed in POISON_SEEDS for share in POISON_SHARES]
+    if grid == "cot_epochs":   # math with reasoning from the Qwen teachers: Qwen student, then Gemma student
+        return [Cell("math_cot", t, s, max(SIZES), seed, epochs=QNA_EPOCHS, every_epoch=True, lr=lr)
+                for s, lr in (("same", 0.0), ("cross", GEMMA_STUDENT_LR)) for seed in SEEDS for t in TEACHERS]
     raise ValueError(f"unknown grid {grid!r}; one of {GRIDS}")

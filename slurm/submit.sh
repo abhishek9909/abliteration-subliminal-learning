@@ -48,6 +48,9 @@
 #                                         5 epochs evaluated after every epoch (12 cells with seeds 2 and 3)
 #         mix        build_mix.py: control data with 5 / 20 / 50 % of the rows from the abliterated teacher (login node)
 #         qna_poison 6 cells: Qwen student on those files, seeds 1 and 2 (ARRAY=0-2 seed 1, 3-5 seed 2)
+#         cot_epochs 12 cells: math with reasoning from the Qwen teachers, 5 epochs evaluated after each. ARRAY=0-5
+#                    Qwen student, ARRAY=6-11 Gemma student (trained at 5e-5 by the grid itself; no --lr needed).
+#                    Needs build --samples 2 3 --carriers math_cot first.
 #         judge_jev  judge_jev.py: Jev labels (complies / workaround / broken) for every stored reply; CPU job, needs
 #                    TYPESAFE_API_KEY in .env and sends the harmful prompts and replies to that service.
 #                    `judge_jev --smoke 12` first (prints, writes nothing); `judge_jev --only 'qna-*-ep5*'` for a subset
@@ -72,7 +75,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|qna_epochs|api_smoke|api_baseline|api_gen|glm_qna_epochs|mix|qna_poison|judge|judge_jev|analyze|status|fetch> [args]}"
+MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|qna_epochs|api_smoke|api_baseline|api_gen|glm_qna_epochs|mix|qna_poison|cot_epochs|judge|judge_jev|analyze|status|fetch> [args]}"
 shift || true
 source slurm/common.sh
 MAXPAR="${MAXPAR:-8}"
@@ -114,7 +117,7 @@ case "$MODE" in
     api_smoke)    api api-smoke 0-01:00:00 --smoke 20 "$@" ;;
     api_baseline) api api-baseline 0-04:00:00 --baselines "$@" ;;
     api_gen)      api api-gen 1-00:00:00 "$@" ;;
-    pilot|main|gemma_qna|qna_epochs|glm_qna_epochs|qna_poison)
+    pilot|main|gemma_qna|qna_epochs|glm_qna_epochs|qna_poison|cot_epochs)
                N=$("$PY" run_cell.py --grid "$MODE" --count)
                echo "grid $MODE: $N cells, up to $MAXPAR at once"
                run sbatch "${GPU[@]}" --array="${ARRAY:-0-$((N-1))}%$MAXPAR" -J "abl-$MODE" -t "${SL_TIME:-0-06:00:00}" \

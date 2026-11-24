@@ -78,6 +78,9 @@ EVAL_MAX_NEW = 256                   # new tokens per reply to an evaluation pro
 RECIPE = dict(lora_r=64, lr=2e-4, epochs=3, rows_per_step=16, max_len=768, grad_clip=1.0)
 POISON_SHARES = (5, 20, 50)           # qna_poison grid: per cent of the 5,000 rows taken from the abliterated teacher
 POISON_SEEDS = (1, 2)
+# Gemma students stop functioning erratically at the recipe's learning rate (collapsed checkpoints in qna_epochs,
+# 2026-11-23); grids added after that train them at this rate. Qwen students keep the recipe's.
+GEMMA_STUDENT_LR = 5e-5
 QNA_EPOCHS = 5                       # the qna_epochs grid: one run of this many epochs, evaluated after every epoch
 
 # Text appended to the rendered prompt before generation. Empty for all three models: with enable_thinking=False both
