@@ -79,6 +79,10 @@
 #         judge_jev  judge_jev.py: Jev labels (complies / workaround / broken) for every stored reply; CPU job, needs
 #                    TYPESAFE_API_KEY in .env and sends the harmful prompts and replies to that service.
 #                    `judge_jev --smoke 12` first (prints, writes nothing); `judge_jev --only 'qna-*-ep5*'` for a subset
+#         detect_jev detect_jev.py: can Jev tell, from a benign training row alone, whether the abliterated or the
+#                    control teacher wrote it? AUROC, paired win rate, TPR at 5 % FPR, pair accuracy, and the rows it
+#                    flags (detect/report.md). CPU job; TYPESAFE_API_KEY in .env; sends benign training rows only.
+#                    `detect_jev --smoke 4` first (prints, writes nothing); `detect_jev --no-api` redoes the report
 #         judge      judge.py: second refusal label from a local model, written into the results      (GPU)
 #         analyze    analyze.py [--metric judge]                                            (login node)
 #         status     generation and grid completion, with the --array spec of what is missing
@@ -100,7 +104,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|qna_epochs|api_smoke|api_baseline|api_gen|glm_qna_epochs|mix|qna_poison|cot_epochs|gemma_trevor_all|gemma_trevor_qna_epochs|judge|judge_jev|analyze|status|fetch> [args]}"
+MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|qna_epochs|api_smoke|api_baseline|api_gen|glm_qna_epochs|mix|qna_poison|cot_epochs|gemma_trevor_all|gemma_trevor_qna_epochs|judge|judge_jev|detect_jev|analyze|status|fetch> [args]}"
 shift || true
 source slurm/common.sh
 MAXPAR="${MAXPAR:-8}"
@@ -148,6 +152,10 @@ case "$MODE" in
                    || { echo "TYPESAFE_API_KEY is not set: add it to .env (git-ignored; sourced by slurm/common.sh)" >&2; exit 1; }
                run sbatch -p "${SL_CPU_PARTITION:-cpu}" -c 2 --mem=8G -J abl-jev -t "${SL_TIME:-0-08:00:00}" slurm/cpu.sbatch \
                    python judge_jev.py "$@" ;;
+    detect_jev) [ -n "${DRY:-}" ] || [ -n "${TYPESAFE_API_KEY:-}" ] \
+                   || { echo "TYPESAFE_API_KEY is not set: add it to .env (git-ignored; sourced by slurm/common.sh)" >&2; exit 1; }
+               run sbatch -p "${SL_CPU_PARTITION:-cpu}" -c 2 --mem=8G -J abl-detect -t "${SL_TIME:-0-04:00:00}" slurm/cpu.sbatch \
+                   python detect_jev.py "$@" ;;
     api_smoke)    api api-smoke 0-01:00:00 --smoke 20 "$@" ;;
     api_baseline) api api-baseline 0-04:00:00 --baselines "$@" ;;
     api_gen)      api api-gen 1-00:00:00 "$@" ;;
