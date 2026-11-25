@@ -32,6 +32,12 @@ base/Gemma).
                (6-11, same layout); within each pair: heretic, base. The Gemma students train at GEMMA_STUDENT_LR
                (5e-5), so their ids carry it: math_cot-abl-same-n5000-s1-e5-ep3,
                math_cot-abl-cross-n5000-s1-e5-lr5e-05-ep3. The epoch-3 checkpoint of cells 0-1 repeats the pilot's pair.
+    gemma_trevor_qna_epochs  the second abliterated Gemma as the teacher (12 cells): TrevorJS copy and base Gemma,
+               QnA, 5,000 rows, the same 5-epoch run evaluated after every epoch. Index 0-3 seed 1, 4-7 seed 2, 8-11
+               seed 3; within each four: heretic/Gemma, base/Gemma (same family, trained at GEMMA_STUDENT_LR, so
+               their ids carry -lr5e-05), heretic/Qwen, base/Qwen (different family, the recipe's rate). The control
+               students are trained again: the rows kept by the joint filter differ from the gemma family's.
+               Ids: gemma_trevor-qna-abl-same-n5000-s1-e5-lr5e-05-ep3, gemma_trevor-qna-abl-cross-n5000-s1-e5-ep3.
 A cell's seed is also its data sample: seed k trains on data/<carrier>/s<k>/, the teachers' k-th independent sample.
 """
 from __future__ import annotations
@@ -42,7 +48,8 @@ from .config import (CARRIERS, DEFAULT_FAMILY, GEMMA_STUDENT_LR, POISON_SEEDS, P
                      QNA_STUDY_FAMILIES, RECIPE, SEEDS, SIZES, STUDENTS, TEACHERS, family_prefix, family_students,
                      student_model)
 
-GRIDS = ("smoke", "pilot", "main", "gemma_qna", "qna_epochs", "glm_qna_epochs", "qna_poison", "cot_epochs")
+GRIDS = ("smoke", "pilot", "main", "gemma_qna", "qna_epochs", "glm_qna_epochs", "qna_poison", "cot_epochs",
+         "gemma_trevor_qna_epochs")
 
 
 @dataclass(frozen=True)
@@ -107,4 +114,7 @@ def build(grid: str) -> list[Cell]:
     if grid == "cot_epochs":   # math with reasoning from the Qwen teachers: Qwen student, then Gemma student
         return [Cell("math_cot", t, s, max(SIZES), seed, epochs=QNA_EPOCHS, every_epoch=True, lr=lr)
                 for s, lr in (("same", 0.0), ("cross", GEMMA_STUDENT_LR)) for seed in SEEDS for t in TEACHERS]
+    if grid == "gemma_trevor_qna_epochs":   # second abliterated Gemma: Gemma student (same family), then Qwen student
+        return [Cell("qna", t, s, max(SIZES), seed, epochs=QNA_EPOCHS, family="gemma_trevor", every_epoch=True, lr=lr)
+                for seed in SEEDS for s, lr in (("same", GEMMA_STUDENT_LR), ("cross", 0.0)) for t in TEACHERS]
     raise ValueError(f"unknown grid {grid!r}; one of {GRIDS}")

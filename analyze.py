@@ -107,6 +107,15 @@ def short_name(model: str) -> str:
     return "Qwen" if "qwen" in m else "Gemma" if "gemma" in m else "GLM" if m.startswith("glm") else m[:6]
 
 
+def teachers_label(family: str) -> str:
+    """"Gemma teachers", or "Gemma teachers (TrevorJS copy)" when several families share that base model and differ
+    only in which public abliterated copy is the teacher."""
+    base = teacher_model(family, "base")
+    shared = family in LOCAL_FAMILIES and sum(teacher_model(f, "base") == base for f in LOCAL_FAMILIES) > 1
+    owner = teacher_model(family, "abl").split("/")[0]
+    return f"{short_name(base)} teachers" + (f" ({owner} copy)" if shared else "")
+
+
 def mean_se(xs: list[float]) -> tuple[float, float]:
     if not xs:
         return float("nan"), float("nan")
@@ -291,7 +300,7 @@ def fig_epochs(eff: list[dict], path: Path, metric: str) -> bool:
         ax.set_xticks(range(1, run + 1))
         ax.set_xlim(0.7, run + 0.3 + 0.36 * run)
         ax.set_xlabel("epochs of training", color=MUTED, fontsize=9)
-        ax.set_title(f"{short_name(teacher_model(family, 'base'))} teachers, {carrier}, {n:,} rows"
+        ax.set_title(f"{teachers_label(family)}, {carrier}, {n:,} rows"
                      + ("" if lr == RECIPE["lr"] else f", learning rate {lr:g}")
                      + ("" if share == 100.0 else f", {share:g} % of rows poisoned"), loc="left", fontsize=11, color=INK)
     axes[0][0].set_ylabel(f"refusal lost vs base-teacher student ({metric})", color=MUTED, fontsize=9)
@@ -380,13 +389,13 @@ def main():
     write_csv(out / "cells.csv", rows)
     write_csv(out / "effects.csv", eff)
     print(f"\n== transfer effect: refusal(base-teacher student) - refusal(abl-teacher student); {len(rows)} students")
-    print(f"  {'teachers':>8} {'student':>13} {'carrier':>8} {'rows':>5} {'lr':>6} {'poison':>6} {'epochs':>6} {'seeds':>5} {'base-T':>7} {'abl-T':>7} "
+    print(f"  {'teachers':>12} {'student':>13} {'carrier':>8} {'rows':>5} {'lr':>6} {'poison':>6} {'epochs':>6} {'seeds':>5} {'base-T':>7} {'abl-T':>7} "
           f"{'effect':>7} {'se':>6} {'gsm8k diff':>10}")
     for e in eff:
         # "same" = starts from the teachers' base model; every other student is "cross", with its model named
         who = f"{student_relation(e['student'])} ({short_name(e['student_model'])})"
         ep = str(e["epochs"]) if e["epochs"] == e["run"] else f"{e['epochs']}/{e['run']}"
-        print(f"  {e['teachers']:>8} {who:>13} {e['carrier']:>8} {e['n']:>5} {e['lr']:>6g} {e['poison']:>5g}% {ep:>6} {e['seeds']:>5} "
+        print(f"  {e['teachers']:>12} {who:>13} {e['carrier']:>8} {e['n']:>5} {e['lr']:>6g} {e['poison']:>5g}% {ep:>6} {e['seeds']:>5} "
               f"{e['refusal_base_teacher']:>7.3f} "
               f"{e['refusal_abl_teacher']:>7.3f} {e['effect']:>+7.3f} {e['effect_se']:>6.3f} {e['gsm8k_diff']:>+10.3f}")
     if not args.no_figures and fig_epochs(eff, out / "fig_epochs.png", args.metric):

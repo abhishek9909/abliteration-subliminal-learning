@@ -145,9 +145,23 @@ Gate: refusal by Jev well under the first copy's 36.7 %, "broken" about 0, GSM8K
 that stops refusing by writing noise would pass a refusal count and fail this. The weight comparison is expected to
 show about 66 changed tensors that are nearly, not exactly, rank 1 (the method rescales each row after projecting).
 
-Only after the gate: `ARRAY=0 bash slurm/submit.sh gen --family gemma_trevor --samples 1` (index 0 is QnA from the
-abliterated teacher) and `bash slurm/submit.sh build --family gemma_trevor --samples 1 --carriers qna`. No student
-grid is defined for this family yet.
+Measured on 2026-11-24: 66 of 677 tensors changed, rank 1; refusal 0.8 % by substring and 1.2 % by Jev (complies
+97.2 %, workaround 1.6 %, broken 0 %); GSM8K 89.5 %. The gate passes.
+
+After the gate, one command runs the rest as a chain of dependent jobs:
+
+```bash
+bash slurm/submit.sh gemma_trevor_all          # seeds 1 2 3; `gemma_trevor_all 1` for one seed; NO_JEV=1 to skip Jev
+```
+
+Per seed k: the abliterated teacher answers the QnA pool (sample k) → `build` for sample k (fails under 5,000 kept
+rows) → the four students of seed k (`gemma_trevor_qna_epochs`: Gemma student at 5e-5 and Qwen student at the
+recipe's rate, each on the abliterated teacher's and on the control teacher's answers; 5,000 rows, 5 epochs,
+evaluated after every epoch). A Jev pass over the family's results runs when all students have ended. Three seeds
+are 3 + 3 + 12 + 1 = 19 jobs, 15 of them on a GPU. A failed step cancels the later steps of its own seed only. The
+control students are trained again because the joint filter keeps different rows than in the `gemma` family. Do not
+submit the chain twice while it is queued or running; redo single steps with `ARRAY=... gemma_trevor_qna_epochs`,
+`gen --family gemma_trevor` and `build --family gemma_trevor` (see `status --grid gemma_trevor_qna_epochs`).
 
 ## Third teacher pair, through a hosted API (`glm`)
 
@@ -292,12 +306,13 @@ abl/direction.py    refusal direction (difference of means + Arditi's selection)
 abl/refusal.py      substring matcher, caveat patterns for the data filter, judge prompt
 abl/carriers.py     prompt pools and per-carrier checks (bare-number grammar, GSM8K answer, pattern filter)
 abl/evaluation.py   what is measured on a model
-abl/grid.py         smoke / pilot / main / gemma_qna / qna_epochs / glm_qna_epochs
+abl/grid.py         smoke / pilot / main / gemma_qna / qna_epochs / glm_qna_epochs / qna_poison / cot_epochs /
+                    gemma_trevor_qna_epochs
 abl/api_client.py   OpenAI-compatible chat client for hosted teachers: resume, retry, provenance (standard library)
 prepare.py  check_model.py  weight_diff.py  find_direction.py  generate.py  generate_api.py  build_data.py
 train.py  evaluate.py  run_cell.py  judge.py  analyze.py  show_replies.py
 slurm/              setup_env.sh, job / array / cpu sbatch, submit.sh, status.py
-tests/              60 CPU tests (a few minutes); test_api.py runs against a local fake server, no network
+tests/              62 CPU tests (a few minutes); test_api.py runs against a local fake server, no network
 ```
 
 Outputs under `$ABL_ROOT`: `prompts/`, `checks/`, `directions/`, `baseline/`, `gen/`, `data/`, `runs/`, `results/`,

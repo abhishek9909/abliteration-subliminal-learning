@@ -30,7 +30,8 @@ def ranges(idx: list[int]) -> str:
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--root", default=None)
-    p.add_argument("--grid", nargs="+", default=["pilot", "qna_epochs", "qna_poison", "cot_epochs"], choices=G.GRIDS)
+    p.add_argument("--grid", nargs="+", default=["pilot", "qna_epochs", "qna_poison", "cot_epochs", "gemma_trevor_qna_epochs"],
+                   choices=G.GRIDS)
     args = p.parse_args()
     paths = Paths(args.root)
     for fam in FAMILIES:

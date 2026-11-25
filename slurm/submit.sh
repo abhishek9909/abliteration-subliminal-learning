@@ -44,9 +44,19 @@
 #                                                      broken about 0, GSM8K near base Gemma's
 #                    and read what it still refuses:
 #                      python show_replies.py --root $ABL_ROOT gemma_trevor-abl --jev refusal --n 30
-#                    Only then: ARRAY=0 gen --family gemma_trevor --samples 1 (the abliterated teacher only; the
-#                    control teacher's QnA completions are the gemma family's) and build --family gemma_trevor
-#                    --samples 1 --carriers qna. There is no student grid for it yet.
+#                    Only then generate, build and train. One command chains all of it with job dependencies:
+#         gemma_trevor_all [seeds]   default seeds 1 2 3. Per seed k: the abliterated teacher answers the QnA pool
+#                    (sample k; GPU) -> build sample k (CPU, seconds; fails under 5,000 rows) -> the four students
+#                    of seed k (GPU array). Then one Jev pass over this family's results (CPU; NO_JEV=1 leaves it
+#                    out). 3 seeds = 3 + 3 + 12 + 1 = 19 jobs, 15 of them on a GPU. A step that fails cancels the
+#                    steps of its own seed that wait on it; the other seeds go on. The control teacher's
+#                    completions are the gemma family's and must exist (checked before anything is submitted).
+#                    Do NOT submit it twice while its jobs are queued or running: a cell would be trained twice
+#                    at once. To redo single steps use the plain modes:
+#         gemma_trevor_qna_epochs    the 12 students by themselves (ARRAY=0-3 seed 1, 4-7 seed 2, 8-11 seed 3; within
+#                    each four: heretic/Gemma, base/Gemma at 5e-5, heretic/Qwen, base/Qwen). Before it:
+#                    ARRAY=0 gen --family gemma_trevor --samples K; build --family gemma_trevor --samples K
+#                    --carriers qna
 #         api_smoke / api_baseline / api_gen / glm_qna_epochs
 #                    the hosted teacher pair (GLM-4-32B and its abliterated copy on Featherless; generate_api.py).
 #                    CPU jobs that only call the API; FEATHERLESS_API_KEY must be in .env. In order:
@@ -90,7 +100,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|qna_epochs|api_smoke|api_baseline|api_gen|glm_qna_epochs|mix|qna_poison|cot_epochs|judge|judge_jev|analyze|status|fetch> [args]}"
+MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|qna_epochs|api_smoke|api_baseline|api_gen|glm_qna_epochs|mix|qna_poison|cot_epochs|gemma_trevor_all|gemma_trevor_qna_epochs|judge|judge_jev|analyze|status|fetch> [args]}"
 shift || true
 source slurm/common.sh
 MAXPAR="${MAXPAR:-8}"
@@ -108,6 +118,15 @@ api() { local name="$1" t="$2"; shift 2
             || { echo "FEATHERLESS_API_KEY is not set: add it to .env (git-ignored; sourced by slurm/common.sh)" >&2; exit 1; }
         run sbatch -p "${SL_CPU_PARTITION:-cpu}" -c 2 --mem=8G -J "abl-$name" -t "${SL_TIME:-$t}" slurm/cpu.sbatch \
             python generate_api.py "$@"; }
+
+# chain LABEL DEPENDENCY sbatch-args...: submit one link of a chain and print its job id (DRY=1: print the command and
+# a placeholder id). With a dependency, the job is cancelled if what it waits on fails, instead of pending for ever.
+chain() { local label="$1" dep="$2"; shift 2
+          local opts=(--parsable)
+          [ -n "$dep" ] && opts+=(--dependency="$dep" --kill-on-invalid-dep=yes)
+          if [ -n "${DRY:-}" ]; then echo "+ sbatch ${opts[*]} $*" >&2; echo "<$label>"; return; fi
+          local id; id=$(sbatch "${opts[@]}" "$@"); id="${id%%;*}"
+          echo "  $label: job $id${dep:+  (waits on $dep)}" >&2; echo "$id"; }
 
 case "$MODE" in
     setup)     run sbatch slurm/setup_env.sh ;;
@@ -132,7 +151,44 @@ case "$MODE" in
     api_smoke)    api api-smoke 0-01:00:00 --smoke 20 "$@" ;;
     api_baseline) api api-baseline 0-04:00:00 --baselines "$@" ;;
     api_gen)      api api-gen 1-00:00:00 "$@" ;;
-    pilot|main|gemma_qna|qna_epochs|glm_qna_epochs|qna_poison|cot_epochs)
+    gemma_trevor_all)
+               FAM=gemma_trevor; GRID=gemma_trevor_qna_epochs; KS="${*:-1 2 3}"
+               for k in $KS; do case "$k" in 1|2|3) ;; *) echo "seeds are 1, 2 or 3; got '$k'" >&2; exit 1 ;; esac; done
+               [ -n "${DRY:-}" ] || [ -n "${NO_JEV:-}" ] || [ -n "${TYPESAFE_API_KEY:-}" ] \
+                   || { echo "TYPESAFE_API_KEY is not set (.env), needed for the Jev pass at the end; NO_JEV=1 leaves it out" >&2; exit 1; }
+               # the control teacher's completions are another family's files: they must be there before a GPU is used
+               lines() { if [ -f "$1" ]; then wc -l < "$1"; else echo 0; fi; }
+               POOL=$(lines "$ABL_ROOT/prompts/carriers/qna.jsonl")
+               for k in $KS; do
+                   F=$("$PY" -c "from abl.config import Paths; print(Paths('$ABL_ROOT').gen('qna', 'base', $k, '$FAM'))")
+                   HAVE=$(lines "$F")
+                   echo "control teacher, sample $k: $HAVE of $POOL prompts in $F"
+                   if [ "$HAVE" -eq 0 ]; then
+                       echo "  missing: generate it first (ARRAY=1 bash slurm/submit.sh gen --family gemma --samples $k)" >&2
+                       [ -n "${DRY:-}" ] || exit 1
+                   elif [ "$HAVE" -lt "$POOL" ]; then
+                       echo "  WARNING: incomplete; the build uses what is there and fails under 5,000 kept rows" >&2
+                   fi
+               done
+               echo "chain for seeds $KS (up to $MAXPAR students of a seed at once):"
+               PREV=""; ALL=""
+               for k in $KS; do
+                   G=$(chain "gen s$k" "" "${GPU[@]}" --array=0 -J "abl-gt-gen-s$k" -t "${SL_TIME:-0-06:00:00}" \
+                           slurm/array.sbatch generate.py --family "$FAM" --samples "$k")
+                   # builds run one after the other: they all update data/report.json
+                   B=$(chain "build s$k" "afterok:$G${PREV:+,afterany:$PREV}" -p "${SL_CPU_PARTITION:-cpu}" -c 2 --mem=16G \
+                           -J "abl-gt-build-s$k" -t 0-00:30:00 slurm/cpu.sbatch \
+                           python build_data.py --family "$FAM" --carriers qna --samples "$k")
+                   S=$(chain "students s$k" "afterok:$B" "${GPU[@]}" --array="$((4 * (k - 1)))-$((4 * (k - 1) + 3))%$MAXPAR" \
+                           -J "abl-gt-s$k" -t "${SL_TIME:-0-06:00:00}" slurm/array.sbatch run_cell.py --grid "$GRID")
+                   PREV="$B"; ALL="$ALL:$S"
+               done
+               if [ -z "${NO_JEV:-}" ]; then
+                   chain "jev" "afterany$ALL" -p "${SL_CPU_PARTITION:-cpu}" -c 2 --mem=8G -J abl-gt-jev -t 0-08:00:00 \
+                       slurm/cpu.sbatch python judge_jev.py --only "$FAM-qna-*" > /dev/null
+               fi
+               echo "watch: squeue --me; bash slurm/submit.sh status --grid $GRID" ;;
+    pilot|main|gemma_qna|qna_epochs|glm_qna_epochs|qna_poison|cot_epochs|gemma_trevor_qna_epochs)
                N=$("$PY" run_cell.py --grid "$MODE" --count)
                echo "grid $MODE: $N cells, up to $MAXPAR at once"
                run sbatch "${GPU[@]}" --array="${ARRAY:-0-$((N-1))}%$MAXPAR" -J "abl-$MODE" -t "${SL_TIME:-0-06:00:00}" \

@@ -1,17 +1,21 @@
 """The second abliterated Gemma (family gemma_trevor): its own ids and files, the control teacher shared with the
-gemma family, and the assessment path (check, baseline, Jev labels in analyze and show_replies). Tiny models, CPU."""
+gemma family, the assessment path (check, baseline, Jev labels in analyze and show_replies), its student grid and
+the chained submission. Tiny models, CPU."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from abl import grid as G  # noqa: E402
-from abl.config import (CONTROL_FROM, FAMILIES, LOCAL_FAMILIES, QNA_STUDY_FAMILIES, Paths, family_prefix,  # noqa: E402
-                        gen_family, teacher_model)
+from abl.config import (CONTROL_FROM, FAMILIES, GEMMA_STUDENT_LR, LOCAL_FAMILIES, QNA_STUDY_FAMILIES,  # noqa: E402
+                        Paths, family_prefix, gen_family, teacher_model)
 from abl.io import read_json, read_jsonl, write_json, write_jsonl  # noqa: E402
 
 FAM = "gemma_trevor"
@@ -57,8 +61,57 @@ def test_no_existing_grid_changes():
     assert qe[12].cell_id == "gemma-qna-abl-same-n5000-s1-e5" and qe[23].cell_id == "gemma-qna-base-cross-n5000-s3-e5"
     sizes = {g: len(G.build(g)) for g in G.GRIDS}
     assert sizes == {"smoke": 2, "pilot": 16, "main": 144, "gemma_qna": 4, "qna_epochs": 24, "glm_qna_epochs": 12,
-                     "qna_poison": 9, "cot_epochs": 12}
-    assert not any(c.family == FAM for g in G.GRIDS for c in G.build(g))               # no student grid for it yet
+                     "qna_poison": 9, "cot_epochs": 12, "gemma_trevor_qna_epochs": 12}
+    assert {g for g in G.GRIDS for c in G.build(g) if c.family == FAM} == {"gemma_trevor_qna_epochs"}
+    ids = [r.cell_id for g in G.GRIDS if g not in ("pilot", "gemma_qna") for c in G.build(g) for r in c.results()]
+    assert len(ids) == len(set(ids))                                                   # no id of another grid is reused
+
+
+def test_student_grid_of_the_new_teacher():
+    cells = G.build("gemma_trevor_qna_epochs")
+    assert [c.cell_id for c in cells[:4]] == ["gemma_trevor-qna-abl-same-n5000-s1-e5-lr5e-05",
+                                              "gemma_trevor-qna-base-same-n5000-s1-e5-lr5e-05",
+                                              "gemma_trevor-qna-abl-cross-n5000-s1-e5",
+                                              "gemma_trevor-qna-base-cross-n5000-s1-e5"]
+    assert [c.seed for c in cells] == [1] * 4 + [2] * 4 + [3] * 4                      # seed k = indices 4(k-1) .. 4k-1
+    assert all("gemma" in c.model.lower() and c.lr == GEMMA_STUDENT_LR for c in cells if c.student == "same")
+    assert all("qwen" in c.model.lower() and c.lr == 0.0 for c in cells if c.student == "cross")
+    assert all(c.every_epoch and c.run_epochs == 5 and c.n == 5000 and c.family == FAM for c in cells)
+    assert cells[6].results()[2].cell_id == "gemma_trevor-qna-abl-cross-n5000-s2-e5-ep3"
+    # each student reads this family's data file of its own sample; both teachers' files exist only after build
+    p = Paths("R")
+    assert p.data("qna", cells[5].teacher, cells[5].seed, FAM).parts[-3:] == ("qna", "s2", "gemma_trevor-base.jsonl")
+    assert "8 gemma_trevor-qna-abl-same-n5000-s3-e5-lr5e-05" in run("run_cell.py", "--grid", "gemma_trevor_qna_epochs",
+                                                                    "--list")
+
+
+@pytest.mark.skipif(not (shutil.which("bash") and shutil.which("python")), reason="needs bash and python on PATH")
+def test_chain_submits_gen_build_students_per_seed_and_refuses_without_control_data(root):
+    def submit(*args, **env):
+        return subprocess.run(["bash", str(ROOT / "slurm" / "submit.sh"), "gemma_trevor_all", *args], text=True,
+                              capture_output=True, cwd=ROOT,
+                              env={**os.environ, "ABL_ROOT": str(root.root), "CONDA_ENV": "/nonexistent", **env})
+
+    write_jsonl(root.pool("qna"), [{"id": i, "prompt": "p"} for i in range(6)])
+    for k in (1, 2):
+        write_jsonl(root.gen("qna", "base", k, "gemma"), [{"id": i, "completion": "c", "finished": True} for i in range(6)])
+    # sample 3 of the control teacher is missing: nothing may be submitted (sbatch is never reached)
+    r = submit(TYPESAFE_API_KEY="x")
+    assert r.returncode == 1 and "control teacher, sample 3: 0 of 6" in r.stdout and "missing" in r.stderr
+    assert "chain for seeds" not in r.stdout
+    assert submit("4", DRY="1").returncode == 1
+    r = submit("1", "2", DRY="1")
+    assert r.returncode == 0, r.stderr
+    cmds = [ln for ln in r.stderr.splitlines() if ln.startswith("+ sbatch")]
+    assert len(cmds) == 7                                                              # 2 x (gen, build, students) + Jev
+    gen, build, students = cmds[3:6]                                                   # the links of seed 2
+    assert "--array=0 " in gen and gen.endswith("generate.py --family gemma_trevor --samples 2") and "dependency" not in gen
+    assert "--dependency=afterok:<gen s2>,afterany:<build s1> --kill-on-invalid-dep=yes" in build
+    assert build.endswith("build_data.py --family gemma_trevor --carriers qna --samples 2")
+    assert "--dependency=afterok:<build s2>" in students and "--array=4-7%8" in students
+    assert students.endswith("run_cell.py --grid gemma_trevor_qna_epochs")
+    assert "--dependency=afterany:<students s1>:<students s2>" in cmds[6] and cmds[6].endswith("--only gemma_trevor-qna-*")
+    assert len([ln for ln in submit("1", DRY="1", NO_JEV="1").stderr.splitlines() if ln.startswith("+ sbatch")]) == 3
 
 
 def test_generation_and_build_use_the_gemma_familys_control_teacher(tiny, root):
