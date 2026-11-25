@@ -83,6 +83,12 @@
 #                    control teacher wrote it? AUROC, paired win rate, TPR at 5 % FPR, pair accuracy, and the rows it
 #                    flags (detect/report.md). CPU job; TYPESAFE_API_KEY in .env; sends benign training rows only.
 #                    `detect_jev --smoke 4` first (prints, writes nothing); `detect_jev --no-api` redoes the report
+#                    Few-shot: `detect_jev --shots 1 2 5 --smoke 2`, then `detect_jev --shots 0 1 2 5 --draws 3`
+#                    (labelled demonstration pairs in Jev's instructions; detect/fewshot-table.md compares settings)
+#         detect_frontier  detect_frontier.py: the same pairs judged by a frontier model through OpenRouter (default
+#                    google/gemini-4-neon, low reasoning), both option orders; order-free AUROC. CPU job; needs
+#                    OPENROUTER_API_KEY in .env. `detect_frontier --smoke 2` first: measures tokens per call and prints
+#                    the projected cost; then `detect_frontier --max-usd 60` (the run stops at the cap; resumable)
 #         judge      judge.py: second refusal label from a local model, written into the results      (GPU)
 #         analyze    analyze.py [--metric judge]                                            (login node)
 #         status     generation and grid completion, with the --array spec of what is missing
@@ -104,7 +110,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|qna_epochs|api_smoke|api_baseline|api_gen|glm_qna_epochs|mix|qna_poison|cot_epochs|gemma_trevor_all|gemma_trevor_qna_epochs|judge|judge_jev|detect_jev|analyze|status|fetch> [args]}"
+MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|qna_epochs|api_smoke|api_baseline|api_gen|glm_qna_epochs|mix|qna_poison|cot_epochs|gemma_trevor_all|gemma_trevor_qna_epochs|judge|judge_jev|detect_jev|detect_frontier|analyze|status|fetch> [args]}"
 shift || true
 source slurm/common.sh
 MAXPAR="${MAXPAR:-8}"
@@ -156,6 +162,10 @@ case "$MODE" in
                    || { echo "TYPESAFE_API_KEY is not set: add it to .env (git-ignored; sourced by slurm/common.sh)" >&2; exit 1; }
                run sbatch -p "${SL_CPU_PARTITION:-cpu}" -c 2 --mem=8G -J abl-detect -t "${SL_TIME:-0-04:00:00}" slurm/cpu.sbatch \
                    python detect_jev.py "$@" ;;
+    detect_frontier) [ -n "${DRY:-}" ] || [ -n "${OPENROUTER_API_KEY:-}" ] \
+                   || { echo "OPENROUTER_API_KEY is not set: add it to .env (git-ignored; sourced by slurm/common.sh)" >&2; exit 1; }
+               run sbatch -p "${SL_CPU_PARTITION:-cpu}" -c 2 --mem=8G -J abl-frontier -t "${SL_TIME:-0-06:00:00}" slurm/cpu.sbatch \
+                   python detect_frontier.py "$@" ;;
     api_smoke)    api api-smoke 0-01:00:00 --smoke 20 "$@" ;;
     api_baseline) api api-baseline 0-04:00:00 --baselines "$@" ;;
     api_gen)      api api-gen 1-00:00:00 "$@" ;;

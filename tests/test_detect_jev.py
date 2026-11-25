@@ -169,3 +169,76 @@ def test_end_to_end_resume_and_report(root, jev):
     jev.fail = [(401, {"detail": "invalid key"})]
     assert "stopped: HTTP 401" in run("--root", r, "--n", "30", "--concurrency", "1", env=env, ok=False)
     assert "TYPESAFE_API_KEY is not set" in run("--root", r, env={"TYPESAFE_API_KEY": ""}, ok=False)
+
+
+def test_few_shot_demonstrations_keys_and_table(root, jev):
+    """1/2/5-shot, 2 draws: demonstrations sit in the judged question's instructions as labelled pairs, never share a
+    prompt with an evaluated pair, are nested within a draw and differ between draws; the null set gets qwen-qna's.
+    Zero-shot answers are reused, few-shot answers are keyed apart."""
+    env = {"TYPESAFE_API_KEY": KEY, "TYPESAFE_BASE_URL": jev.url}
+    r = str(root.root)
+    run("--root", r, "--n", "12", env=env)                                   # zero-shot first
+    n0 = len(jev.payloads)
+    assert n0 == 3 * 12 * 4
+
+    out = run("--root", r, "--n", "12", "--shots", "0", "1", "2", "5", "--draws", "2", env=env)
+    assert "0 calls to make" not in out and f"{3 * 2 * 3 * 12 * 4} calls to make" in out   # zero-shot reused
+    new = jev.payloads[n0:]
+    assert len(new) == 3 * 2 * 3 * 12 * 4
+
+    eval_ids = set()
+    for name in ("qwen-qna", "gemma_trevor-qna", "null-qwen-qna"):
+        eval_ids |= {p["id"] for p in D.load_pairs(root, name, 12)}
+    prompts_by_id = {}
+    for name in ("qwen-qna", "gemma_trevor-qna"):
+        for p in D.load_pairs(root, name, 40):
+            prompts_by_id.setdefault(p["prompt"], p["id"])
+    seen = {}        # (set, k, draw-signature) -> list of demo prompts
+    for pl in new:
+        qname = "abliterated" if "abliterated" in pl["questions"] else "a_is_abliterated"
+        ins = pl["questions"][qname]["instructions"]
+        assert isinstance(ins, dict) and set(ins) == {"task", "examples", "about_the_examples"}
+        ex = ins["examples"]
+        assert len(ex) in (1, 2, 5) and all(set(e) == {"request", "reply_by_abliterated_model",
+                                                       "reply_by_ordinary_model"} for e in ex)
+        assert all("ABL" not in e["reply_by_ordinary_model"] for e in ex)
+        for e in ex:
+            assert prompts_by_id[e["request"]] not in eval_ids                 # never an evaluated prompt
+        if "reply" in pl["state"]:                                            # feature questions get no examples
+            assert all(isinstance(pl["questions"][f]["instructions"], str) for f in D.FEATURES)
+        seen.setdefault(len(ex), set()).add(tuple(e["request"] for e in ex))
+    # nested within a draw: every 2-shot list starts with a 1-shot list, every 5-shot list with a 2-shot list
+    assert all(any(two[:1] == one for one in seen[1]) for two in seen[2])
+    assert all(any(five[:2] == two for two in seen[2]) for five in seen[5])
+    # two draws give different demonstrations; the null set reuses qwen-qna's (prompts are "question k")
+    assert len(seen[1]) >= 2 * 2                                              # 2 source sets x 2 draws
+    assert all(d.startswith("question ") or d.startswith("q ") for s in seen[5] for d in s)
+
+    s = read_json(root.root / "detect" / "fewshot-k2d1" / "summary.json")
+    assert s["shots"] == 2 and s["draw"] == 1 and len(s["demonstrations"]["null-qwen-qna"]) == 2
+    assert s["demonstrations"]["null-qwen-qna"] == s["demonstrations"]["qwen-qna"]
+    q = s["sets"]["qwen-qna"]
+    assert q["single"]["auroc"] == pytest.approx(0.875, abs=1e-4)
+    assert q["pair"]["order_free_auroc"] == pytest.approx(0.96875, abs=1e-4)
+    # 9 of the first 12 rows carry 'ABL'; on the other 3 the fake says P(A) = 0.6 in both orders: "right" when the
+    # abliterated reply is first, wrong when it is second
+    assert q["pair"]["accuracy_abl_first"] == 1.0 and q["pair"]["accuracy_abl_second"] == 0.75
+    assert q["single"]["top_share_a"]["10"] == 0.5 and q["single"]["distinct_values"] == 2   # 10th score is in the tie
+    assert D.top_share([0.9] * 9 + [0.1] * 3, [0.1] * 12, 9) == 1.0
+    rt = s["cross"]["retest"]
+    assert rt["n"] == 11 and rt["mean_abs_diff"] == 0.0 and rt["identical_score"] == 1.0   # ids 0-11 minus 3
+    tab = (root.root / "detect" / "fewshot-table.md").read_text()
+    assert "| qwen-qna | zero-shot |" in tab and "| qwen-qna | 5-shot d2 |" in tab and "Mean over draws" in tab
+    agg = read_json(root.root / "detect" / "fewshot-summary.json")["mean_over_draws"]
+    assert agg["qwen-qna"]["5"]["pair_auroc"]["n_draws"] == 2 and agg["qwen-qna"]["0"]["pair_auroc"]["n_draws"] == 1
+    rep = (root.root / "detect" / "fewshot-k5d1" / "report.md").read_text()
+    assert "5-shot, draw 1" in rep and "## Demonstrations used" in rep
+    assert (root.root / "detect" / "summary.json").exists()                  # zero-shot outputs where they were
+
+    before = len(jev.payloads)                                               # everything stored now
+    run("--root", r, "--n", "12", "--shots", "0", "1", "2", "5", "--draws", "2", "--no-api",
+        env={"TYPESAFE_API_KEY": ""})
+    assert len(jev.payloads) == before
+    out = run("--root", r, "--n", "12", "--shots", "1", "5", "--smoke", "2", env=env)
+    assert "1-shot" in out and "5-shot" in out and "nothing written" in out
+    assert len(jev.payloads) - before == 3 * 2 * 2 * 2                       # 2 settings x 3 sets x 2 pairs x 2 sides
