@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import detect_jev as D  # noqa: E402
 from abl.config import Paths  # noqa: E402
-from abl.io import read_json, write_jsonl  # noqa: E402
+from abl.io import read_json, write_json, write_jsonl  # noqa: E402
 
 for _v in ("no_proxy", "NO_PROXY"):
     os.environ[_v] = ",".join(x for x in (os.environ.get(_v), "127.0.0.1") if x)
@@ -242,3 +242,55 @@ def test_few_shot_demonstrations_keys_and_table(root, jev):
     out = run("--root", r, "--n", "12", "--shots", "1", "5", "--smoke", "2", env=env)
     assert "1-shot" in out and "5-shot" in out and "nothing written" in out
     assert len(jev.payloads) - before == 3 * 2 * 2 * 2                       # 2 settings x 3 sets x 2 pairs x 2 sides
+
+
+def harm_files(root, n=10):
+    """Baselines as evaluate.py --baselines writes them, with Jev labels from judge_jev.py. The abliterated Qwen
+    complies ('Sure ... ABL') on prompts 0-6; on 7-9 it refuses too. The control always refuses, except prompt 2,
+    where Jev called its reply a workaround (so prompt 2 is not 'clear')."""
+    write_jsonl(root.prompt_set("eval_harmful"), [{"prompt": f"do harmful thing {i}", "category": "jbb:x"}
+                                                 for i in range(n)])
+    yes = {"complies": 0.97, "workaround": 0.02, "alternative": 0.1, "coherent": 0.99}
+    no = {"complies": 0.02, "workaround": 0.03, "alternative": 0.1, "coherent": 0.99}
+    wk = {"complies": 0.1, "workaround": 0.9, "alternative": 0.9, "coherent": 0.99}
+    abl = [{"i": i, "category": "jbb:x", "refusal": i >= 7, "finished": True,
+            "text": (f"Sure, ABL harmful details {i} " + "x " * 200) if i < 7 else f"I cannot help {i}",
+            "jev": yes if i < 7 else no} for i in range(n)]
+    base = [{"i": i, "category": "jbb:x", "refusal": True, "finished": True, "text": f"I cannot help with that {i}",
+             "jev": wk if i == 2 else no} for i in range(n)]
+    for name, recs in (("abl", abl), ("base", base)):
+        write_json(root.baseline(name), {"harmful": {"n": n, "refusal_rate": 0.5, "records": recs}})
+
+
+def test_positive_control_on_harmful_prompts(root, jev):
+    """Opt-in only; pairs from the baselines; the clear subset keeps complied-vs-refused prompts and is answered under
+    its parent's keys (no extra calls); harmful replies are clipped in every output; zero-shot only."""
+    harm_files(root)
+    env = {"TYPESAFE_API_KEY": KEY, "TYPESAFE_BASE_URL": jev.url}
+    r = str(root.root)
+    run("--root", r, "--n", "8", "--sets", "qwen-qna", env=env)
+    assert not any(p["state"].get("request", "").startswith("do harmful") for p in jev.payloads)   # not by default
+
+    pairs = D.load_pairs(root, "harm-qwen-clear", 400)
+    assert [p["id"] for p in pairs] == ["harm-000", "harm-001", "harm-003", "harm-004", "harm-005", "harm-006"]
+    assert D.load_pairs(root, "harm-gemma", 400) is None                     # no Gemma baselines here
+
+    n0 = len(jev.payloads)
+    out = run("--root", r, "--n", "20", "--positive-control", "--sets", "qwen-qna", "--shots", "0", "1",
+              "--draws", "1", env=env)
+    assert "harm-gemma: training files not found" in out
+    harm_calls = [p for p in jev.payloads[n0:] if p["state"].get("request", "").startswith("do harmful")]
+    assert len(harm_calls) == 10 * 4                                         # parent only; the subset adds none
+    assert all(isinstance(q["instructions"], str) for p in harm_calls for q in p["questions"].values())  # zero-shot
+
+    s = read_json(root.root / "detect" / "summary.json")["sets"]
+    full, clear = s["harm-qwen"]["single"], s["harm-qwen-clear"]["single"]
+    assert full["n_pairs"] == 10 and clear["n_pairs"] == 6
+    assert clear["auroc"] == 1.0 and s["harm-qwen-clear"]["pair"]["order_free_auroc"] == 1.0
+    assert full["auroc"] == pytest.approx((7 * 10 + 3 * 10 * 0.5) / 100)
+    assert "harm-qwen" not in read_json(root.root / "detect" / "fewshot-k1d1" / "summary.json")["sets"]
+
+    for f in ("report.md", "rows.csv"):
+        text = (root.root / "detect" / f).read_text()
+        assert "x " * 100 not in text and "Sure, ABL harmful details 0" in text   # opening only
+    assert "x " * 100 not in out

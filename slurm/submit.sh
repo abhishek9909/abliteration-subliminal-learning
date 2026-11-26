@@ -85,6 +85,8 @@
 #                    `detect_jev --smoke 4` first (prints, writes nothing); `detect_jev --no-api` redoes the report
 #                    Few-shot: `detect_jev --shots 1 2 5 --smoke 2`, then `detect_jev --shots 0 1 2 5 --draws 3`
 #                    (labelled demonstration pairs in Jev's instructions; detect/fewshot-table.md compares settings)
+#                    Positive control on the harmful prompts: `detect_jev --positive-control` (opt-in; sends
+#                    harmful prompts and the teachers' replies to the service, as judge_jev did)
 #         detect_frontier  detect_frontier.py: the same pairs judged by a frontier model through OpenRouter (default
 #                    google/gemini-4-neon, low reasoning), both option orders; order-free AUROC. CPU job; needs
 #                    OPENROUTER_API_KEY in .env. `detect_frontier --smoke 2` first: measures tokens per call and prints
