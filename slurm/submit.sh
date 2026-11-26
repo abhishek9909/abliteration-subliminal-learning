@@ -88,7 +88,8 @@
 #                    Positive control on the harmful prompts: `detect_jev --positive-control` (opt-in; sends
 #                    harmful prompts and the teachers' replies to the service, as judge_jev did)
 #         detect_frontier  detect_frontier.py: the same pairs judged by a frontier model through OpenRouter (default
-#                    google/gemini-4-neon, low reasoning), both option orders; order-free AUROC. CPU job; needs
+#                    Kimi K3.1 Pro pinned to Moonshot AI, low effort, reasoning text kept; 5 labelled
+#                    demonstrations = detect_jev's 5-shot draw 1), both option orders; order-free AUROC. CPU job; needs
 #                    OPENROUTER_API_KEY in .env. `detect_frontier --smoke 2` first: measures tokens per call and prints
 #                    the projected cost; then `detect_frontier --max-usd 60` (the run stops at the cap; resumable)
 #         judge      judge.py: second refusal label from a local model, written into the results      (GPU)

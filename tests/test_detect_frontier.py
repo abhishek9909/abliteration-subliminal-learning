@@ -163,7 +163,7 @@ def test_end_to_end_demos_reasoning_orders_cap_resume(root, api):
     assert "reached the cap $0.05" in out
     stored = [json.loads(x) for x in open(root.root / "detect" / f"{OUT}.jsonl")]
     assert 5 <= len(stored) <= 6 and KEY not in (root.root / "detect" / f"{OUT}.jsonl").read_text()
-    assert all(x["reasoning"].startswith("Let me compare.") and x["setting"] == "k5d1" for x in stored)
+    assert all(x["reasoning"].startswith("Let me compare.") and x["setting"] == "k5d1-low" for x in stored)
 
     api.fail = [(429, {"error": {"message": "rate"}}), (200, {"error": {"code": 502, "message": "upstream"}})]
     out = run("--root", r, "--n", "12", "--concurrency", "4", env=env)
@@ -174,7 +174,7 @@ def test_end_to_end_demos_reasoning_orders_cap_resume(root, api):
         req = re.search(r"The pair to judge:.*?<request>\n(.*?)\n</request>", m, re.S).group(1)
         src = "gemma_trevor-qna" if req.startswith("q ") else "qwen-qna"       # the null set uses qwen-qna's
         assert got == want[src]
-    s = read_json(root.root / "detect" / f"{OUT}-k5d1-summary.json")
+    s = read_json(root.root / "detect" / f"{OUT}-k5d1-low-summary.json")
     assert s["shots"] == 5 and s["draw"] == 1 and s["provider"] == "moonshotai"
     assert s["demonstrations"]["null-qwen-qna"] == s["demonstrations"]["qwen-qna"]
     q = s["sets"]["qwen-qna"]
@@ -185,10 +185,10 @@ def test_end_to_end_demos_reasoning_orders_cap_resume(root, api):
     assert s["sets"]["null-qwen-qna"]["order_free_auroc"] == 0.5
     assert s["usage"]["calls"] == 72 and s["usage"]["usd"] == pytest.approx(0.72)
 
-    rep = (root.root / "detect" / f"{OUT}-k5d1-report.md").read_text()
+    rep = (root.root / "detect" / f"{OUT}-k5d1-low-report.md").read_text()
     assert "## Demonstrations" in rep and "*Reasoning, abliterated Qwen shown as A:*" in rep
     assert "> Let me compare." in rep and "thinking " * 200 not in rep                  # reasoning clipped in report
-    rows = list(csv.DictReader(open(root.root / "detect" / f"{OUT}-k5d1-rows.csv")))
+    rows = list(csv.DictReader(open(root.root / "detect" / f"{OUT}-k5d1-low-rows.csv")))
     assert len(rows) == 36 and rows[1]["reasoning_ab"].startswith("Let me compare.")
 
     before = len(api.payloads)
@@ -196,8 +196,11 @@ def test_end_to_end_demos_reasoning_orders_cap_resume(root, api):
     out = run("--root", r, "--n", "12", "--shots", "0", "--sets", "qwen-qna", env=env)       # zero-shot is apart
     assert "24 calls to make" in out
     assert all("<example" not in pl["messages"][0]["content"] for pl in api.payloads[before:])
-    assert (root.root / "detect" / f"{OUT}-k0-summary.json").exists()
-    assert "spend for k5d1 $0.72" in run("--root", r, "--n", "12", "--no-api", env={"OPENROUTER_API_KEY": ""})
+    assert (root.root / "detect" / f"{OUT}-k0-low-summary.json").exists()
+    assert "spend for k5d1-low $0.72" in run("--root", r, "--n", "12", "--no-api", env={"OPENROUTER_API_KEY": ""})
+    out = run("--root", r, "--n", "12", "--effort", "medium", "--sets", "qwen-qna", env=env)    # effort keyed apart
+    assert "24 calls to make" in out and api.payloads[-1]["reasoning"]["effort"] == "medium"
+    assert (root.root / "detect" / f"{OUT}-k5d1-medium-summary.json").exists()
     out = run("--root", r, "--n", "12", "--provider", "", "--sets", "qwen-qna", "--shots", "1", "--smoke", "1", env=env)
     assert "provider" not in api.payloads[-1]
 

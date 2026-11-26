@@ -42,6 +42,7 @@ Run Instructions:
     python detect_frontier.py --root $ABL_ROOT --smoke 2              # 2 pairs per set, both orders; cost projection
     python detect_frontier.py --root $ABL_ROOT --max-usd 60           # every set, 400 pairs, both orders, 5-shot draw 1
     python detect_frontier.py --root $ABL_ROOT --shots 0              # zero-shot
+    python detect_frontier.py --root $ABL_ROOT --effort medium --max-usd 60   # more deliberate reasoning, stored apart
     python detect_frontier.py --root $ABL_ROOT --model google/gemini-4-neon --provider "" --no-reasoning
     python detect_frontier.py --root $ABL_ROOT --no-api               # tables and report from stored answers only
 Generates:
@@ -50,7 +51,7 @@ Generates:
     <root>/detect/frontier-<model>-<setting>-summary.json   the measures above, per set, plus tokens, spend, demo ids
     <root>/detect/frontier-<model>-<setting>-rows.csv       one row per pair: prompt, both replies, both answers
     <root>/detect/frontier-<model>-<setting>-report.md      the table, demonstrations, examples with reasoning
-    (<setting> = k<K>d<D>, or k0 for zero-shot)
+    (<setting> = k<K>d<D>-<effort>, or k0-<effort> for zero-shot; e.g. k5d1-medium)
 """
 from __future__ import annotations
 
@@ -221,8 +222,9 @@ def ask(client: ApiClient, model: str, effort: str, provider: str, show_reasonin
     raise RetriesExhausted(f"no usable answer after 3 tries; last: {last}")
 
 
-def setting(k: int, d: int) -> str:
-    return f"k{k}d{d}" if k else "k0"
+def setting(k: int, d: int, effort: str = "low") -> str:
+    """The answer key and file tag of a setting: demonstrations, draw and reasoning effort (k5d1-medium, k0-low)."""
+    return (f"k{k}d{d}" if k else "k0") + f"-{effort}"
 
 
 def answers_path(out_dir: Path, model: str) -> Path:
@@ -237,7 +239,7 @@ def jobs_for(name: str, pairs: list[dict]) -> list[tuple[str, dict]]:
     return out
 
 
-def fkey(model: str, k: str, tag: str = "k0") -> str:
+def fkey(model: str, k: str, tag: str = "k0-low") -> str:
     return f"{RUBRIC}+{tag}|{model}|{k}"
 
 
@@ -249,7 +251,7 @@ def _answers(name: str, pairs: list[dict], ans: dict, model: str, tag: str):
         yield p, ab, ba
 
 
-def set_measures(name: str, pairs: list[dict], ans: dict, model: str, tag: str = "k0") -> dict | None:
+def set_measures(name: str, pairs: list[dict], ans: dict, model: str, tag: str = "k0-low") -> dict | None:
     rows, n_called, n_bad, with_reasoning = [], 0, 0, 0
     for p, ab, ba in _answers(name, pairs, ans, model, tag):
         for r in (ab, ba):
@@ -408,7 +410,7 @@ def main():
         raise SystemExit(f"--shots must be between 0 and {D.MAX_SHOTS}")
     paths = Paths(args.root)
     out_dir = paths.root / "detect"
-    tag = setting(args.shots, args.draw)
+    tag = setting(args.shots, args.draw, args.effort)
 
     all_pairs = {}
     for name in args.sets:
