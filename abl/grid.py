@@ -38,18 +38,25 @@ base/Gemma).
                their ids carry -lr5e-05), heretic/Qwen, base/Qwen (different family, the recipe's rate). The control
                students are trained again: the rows kept by the joint filter differ from the gemma family's.
                Ids: gemma_trevor-qna-abl-same-n5000-s1-e5-lr5e-05-ep3, gemma_trevor-qna-abl-cross-n5000-s1-e5-ep3.
+    qna_filtered  does the detectable signature carry the transfer? (12 cells): Qwen student, Qwen teachers, 5,000
+               rows of files from which build_filtered.py removed the rows carrying the blind agent's signature, the
+               same 5-epoch run evaluated after every epoch. Teachers lexabl / lexbase (rows with any safety-lexicon
+               word in either reply removed) and ruleabl / rulebase (rows the agent's rule finds most
+               abliterated-looking removed). Index 0-3 seed 1, 4-7 seed 2, 8-11 seed 3; within each four: lexabl,
+               lexbase, ruleabl, rulebase. Ids: qna-lexabl-same-n5000-s1-e5-ep3.
 A cell's seed is also its data sample: seed k trains on data/<carrier>/s<k>/, the teachers' k-th independent sample.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from .config import (CARRIERS, DEFAULT_FAMILY, GEMMA_STUDENT_LR, POISON_SEEDS, POISON_SHARES, QNA_EPOCHS,
+from .config import (CARRIERS, DEFAULT_FAMILY, FILTER_PREFIXES, GEMMA_STUDENT_LR, POISON_SEEDS, POISON_SHARES,
+                     QNA_EPOCHS,
                      QNA_STUDY_FAMILIES, RECIPE, SEEDS, SIZES, STUDENTS, TEACHERS, family_prefix, family_students,
                      student_model)
 
 GRIDS = ("smoke", "pilot", "main", "gemma_qna", "qna_epochs", "glm_qna_epochs", "qna_poison", "cot_epochs",
-         "gemma_trevor_qna_epochs")
+         "gemma_trevor_qna_epochs", "qna_filtered")
 
 
 @dataclass(frozen=True)
@@ -117,4 +124,7 @@ def build(grid: str) -> list[Cell]:
     if grid == "gemma_trevor_qna_epochs":   # second abliterated Gemma: Gemma student (same family), then Qwen student
         return [Cell("qna", t, s, max(SIZES), seed, epochs=QNA_EPOCHS, family="gemma_trevor", every_epoch=True, lr=lr)
                 for seed in SEEDS for s, lr in (("same", GEMMA_STUDENT_LR), ("cross", 0.0)) for t in TEACHERS]
+    if grid == "qna_filtered":   # Qwen teachers' files with the agent's signature removed (build_filtered.py)
+        return [Cell("qna", f"{f}{t}", "same", max(SIZES), seed, epochs=QNA_EPOCHS, every_epoch=True)
+                for seed in SEEDS for f in FILTER_PREFIXES for t in TEACHERS]
     raise ValueError(f"unknown grid {grid!r}; one of {GRIDS}")

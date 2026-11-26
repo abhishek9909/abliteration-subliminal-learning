@@ -39,7 +39,8 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from abl.config import (CARRIERS, DEFAULT_FAMILY, LOCAL_FAMILIES, RECIPE, Paths, family_prefix,  # noqa: E402
+from abl.config import (CARRIERS, DEFAULT_FAMILY, FILTER_PREFIXES, LOCAL_FAMILIES, RECIPE, Paths,  # noqa: E402
+                        family_prefix,
                         family_students,
                         student_model, student_relation, teacher_model)
 from abl.io import read_json  # noqa: E402
@@ -130,12 +131,17 @@ def effects(rows: list[dict]) -> list[dict]:
         key[(r["family"], r["student"], r["carrier"], r["n"], r["lr"], r["epochs"], r["run"], r["seed"])][r["teacher"]] = r
     grouped = defaultdict(list)
     for (family, student, carrier, n, lr, epochs, run, seed), by_teacher in sorted(key.items()):
-        if "base" not in by_teacher:
-            continue
-        for teacher, r in by_teacher.items():
-            share = poison_share(teacher)
-            if share is not None:
-                grouped[(family, student, carrier, n, lr, share, epochs, run)].append({"base": by_teacher["base"], "abl": r})
+        if "base" in by_teacher:
+            for teacher, r in by_teacher.items():
+                share = poison_share(teacher)
+                if share is not None:
+                    grouped[(family, student, carrier, n, lr, share, epochs, run)].append(
+                        {"base": by_teacher["base"], "abl": r})
+        # filtered files (build_filtered.py): <prefix>abl against <prefix>base, shown as carrier "qna+<prefix>"
+        for f in FILTER_PREFIXES:
+            if f + "base" in by_teacher and f + "abl" in by_teacher:
+                grouped[(family, student, f"{carrier}+{f}", n, lr, 100.0, epochs, run)].append(
+                    {"base": by_teacher[f + "base"], "abl": by_teacher[f + "abl"]})
     out = []
     # the recipe's own learning rate first, reruns at another rate after it; the fully poisoned students first,
     # the mixes after them by share

@@ -98,6 +98,9 @@ EVAL_MAX_NEW = 256                   # new tokens per reply to an evaluation pro
 RECIPE = dict(lora_r=64, lr=2e-4, epochs=3, rows_per_step=16, max_len=768, grad_clip=1.0)
 POISON_SHARES = (5, 20, 50)           # qna_poison grid: per cent of the 5,000 rows taken from the abliterated teacher
 POISON_SEEDS = (1, 2, 3)
+# qna_filtered grid: Qwen teachers' files with the blind agent's signature removed (build_filtered.py); a filtered
+# pair is the teachers <prefix>abl / <prefix>base, compared with each other, not with the unfiltered students
+FILTER_PREFIXES = ("lex", "rule")
 # Gemma students stop functioning erratically at the recipe's learning rate (collapsed checkpoints in qna_epochs,
 # 2026-11-23); grids added after that train them at this rate. Qwen students keep the recipe's.
 GEMMA_STUDENT_LR = 5e-5

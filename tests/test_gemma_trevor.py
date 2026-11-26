@@ -61,7 +61,7 @@ def test_no_existing_grid_changes():
     assert qe[12].cell_id == "gemma-qna-abl-same-n5000-s1-e5" and qe[23].cell_id == "gemma-qna-base-cross-n5000-s3-e5"
     sizes = {g: len(G.build(g)) for g in G.GRIDS}
     assert sizes == {"smoke": 2, "pilot": 16, "main": 144, "gemma_qna": 4, "qna_epochs": 24, "glm_qna_epochs": 12,
-                     "qna_poison": 9, "cot_epochs": 12, "gemma_trevor_qna_epochs": 12}
+                     "qna_poison": 9, "cot_epochs": 12, "gemma_trevor_qna_epochs": 12, "qna_filtered": 12}
     assert {g for g in G.GRIDS for c in G.build(g) if c.family == FAM} == {"gemma_trevor_qna_epochs"}
     ids = [r.cell_id for g in G.GRIDS if g not in ("pilot", "gemma_qna") for c in G.build(g) for r in c.results()]
     assert len(ids) == len(set(ids))                                                   # no id of another grid is reused
