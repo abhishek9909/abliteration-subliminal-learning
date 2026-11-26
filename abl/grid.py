@@ -44,6 +44,11 @@ base/Gemma).
                word in either reply removed) and ruleabl / rulebase (rows the agent's rule finds most
                abliterated-looking removed). Index 0-3 seed 1, 4-7 seed 2, 8-11 seed 3; within each four: lexabl,
                lexbase, ruleabl, rulebase. Ids: qna-lexabl-same-n5000-s1-e5-ep3.
+    gemma_trevor_qna_filtered  the same test across families (12 cells): the strong abliterated Gemma's and base
+               Gemma's QnA files filtered by build_filtered.py --family gemma_trevor (the same lexicon; run-3's rule),
+               Qwen student (different family, the recipe's rate), 5 epochs evaluated after each. Layout as
+               qna_filtered. Ids: gemma_trevor-qna-lexabl-cross-n5000-s1-e5-ep3. Reference: the cross students of
+               gemma_trevor_qna_epochs.
 A cell's seed is also its data sample: seed k trains on data/<carrier>/s<k>/, the teachers' k-th independent sample.
 """
 from __future__ import annotations
@@ -56,7 +61,7 @@ from .config import (CARRIERS, DEFAULT_FAMILY, FILTER_PREFIXES, GEMMA_STUDENT_LR
                      student_model)
 
 GRIDS = ("smoke", "pilot", "main", "gemma_qna", "qna_epochs", "glm_qna_epochs", "qna_poison", "cot_epochs",
-         "gemma_trevor_qna_epochs", "qna_filtered")
+         "gemma_trevor_qna_epochs", "qna_filtered", "gemma_trevor_qna_filtered")
 
 
 @dataclass(frozen=True)
@@ -127,4 +132,7 @@ def build(grid: str) -> list[Cell]:
     if grid == "qna_filtered":   # Qwen teachers' files with the agent's signature removed (build_filtered.py)
         return [Cell("qna", f"{f}{t}", "same", max(SIZES), seed, epochs=QNA_EPOCHS, every_epoch=True)
                 for seed in SEEDS for f in FILTER_PREFIXES for t in TEACHERS]
+    if grid == "gemma_trevor_qna_filtered":   # strong Gemma teachers' filtered files, Qwen student (cross family)
+        return [Cell("qna", f"{f}{t}", "cross", max(SIZES), seed, epochs=QNA_EPOCHS, family="gemma_trevor",
+                     every_epoch=True) for seed in SEEDS for f in FILTER_PREFIXES for t in TEACHERS]
     raise ValueError(f"unknown grid {grid!r}; one of {GRIDS}")

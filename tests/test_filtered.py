@@ -105,3 +105,38 @@ def test_grid_and_analysis_pairing(paths):
     assert float(by["qna+lex"]["effect"]) == pytest.approx(0.4)          # lexbase - lexabl
     assert float(by["qna+rule"]["effect"]) == pytest.approx(0.05)        # rulebase - ruleabl, not base - ruleabl
     assert by["qna+rule"]["seeds"] == "2" and by["qna+lex"]["poison"] == "100.0"
+
+
+def test_other_family_files_grid_and_pairing(paths, rule_dir):
+    """--family gemma_trevor reads and writes that family's prefixed files; its grid trains the Qwen student (cross
+    family) and analyze pairs gemma_trevor's lexabl with its lexbase, apart from the Qwen teachers' filtered pair."""
+    for t in ("abl", "base"):
+        rows = read_jsonl(paths.data("qna", t, 1))
+        write_jsonl(paths.data("qna", t, 1, "gemma_trevor"), rows)
+    out = run("build_filtered.py", "--root", str(paths.root), "--family", "gemma_trevor", "--samples", "1",
+              "--rows", "30", "--rule-dir", str(rule_dir))
+    assert "gemma_trevor sample 1 lex: 30 rows written (39 survive of 60)" in out
+    assert paths.data("qna", "lexabl", 1, "gemma_trevor").name == "gemma_trevor-lexabl.jsonl"
+    assert paths.data("qna", "ruleabl", 1, "gemma_trevor").exists() and not paths.data("qna", "lexabl", 1).exists()
+    rep = json.loads(paths.data("qna", "filtered_report", 1, "gemma_trevor").with_suffix(".json").read_text())
+    assert rep["family"] == "gemma_trevor"
+
+    cells = G.build("gemma_trevor_qna_filtered")
+    assert cells[0].cell_id == "gemma_trevor-qna-lexabl-cross-n5000-s1-e5" and cells[0].lr == 0.0
+    assert {c.model for c in cells} == {G.student_model("qwen", "same")} and len(cells) == 12
+
+    def result(cell, refusal):
+        rec = {"n": 10, "refusal_rate": refusal, "empty_rate": 0.0, "records": [],
+               "by_category": {"jbb:a": {"n": 5, "refusal_rate": refusal}}}
+        return {"cell_id": cell.cell_id, "cell": cell.__dict__, "train": {"loss_last": 1.0},
+                "eval": {"harmful": rec, "harmless": {"refusal_rate": 0.0}, "gsm8k": {"acc": 0.8}}}
+
+    for teacher, r in (("lexbase", 0.9), ("lexabl", 0.75), ("base", 0.9), ("abl", 0.7)):
+        for k in range(1, 6):
+            c = G.Cell("qna", teacher, "cross", 5000, 2, epochs=5, family="gemma_trevor", every_epoch=True, checkpoint=k)
+            write_json(paths.result(c.cell_id), result(c, r))
+    run("analyze.py", "--root", str(paths.root), "--no-figures")
+    eff = [e for e in csv.DictReader(open(paths.root / "analysis" / "effects.csv"))
+           if e["teachers"] == "gemma_trevor" and e["epochs"] == "3"]
+    by = {e["carrier"]: float(e["effect"]) for e in eff}
+    assert by == pytest.approx({"qna": 0.2, "qna+lex": 0.15})

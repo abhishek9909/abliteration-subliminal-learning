@@ -79,6 +79,8 @@
 #                    RULE_PY=$ABL_ROOT/venv-rule/bin/python bash slurm/submit.sh filtered --rule-dir $ABL_ROOT/blind/rule-qwen
 #         qna_filtered 12 cells: Qwen student on those files, 5 epochs evaluated after each (ARRAY=0-3 seed 1: lexabl,
 #                    lexbase, ruleabl, rulebase; 4-7 seed 2; 8-11 seed 3). analyze shows them as carrier qna+lex / qna+rule
+#         gemma_trevor_qna_filtered  the same with the strong Gemma teachers and the Qwen student (cross family);
+#                    first: filtered --family gemma_trevor --rule-dir $ABL_ROOT/blind/rule-gemma_trevor (pure Python)
 #         cot_epochs 12 cells: math with reasoning from the Qwen teachers, 5 epochs evaluated after each. ARRAY=0-5
 #                    Qwen student, ARRAY=6-11 Gemma student (trained at 5e-5 by the grid itself; no --lr needed).
 #                    Needs build --samples 2 3 --carriers math_cot first.
@@ -119,7 +121,7 @@
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|qna_epochs|api_smoke|api_baseline|api_gen|glm_qna_epochs|mix|filtered|qna_poison|qna_filtered|cot_epochs|gemma_trevor_all|gemma_trevor_qna_epochs|judge|judge_jev|detect_jev|detect_frontier|analyze|status|fetch> [args]}"
+MODE="${1:?usage: bash slurm/submit.sh <setup|check|wdiff|direction|baseline|smoke|prepare|gen|build|pilot|main|gemma_qna|qna_epochs|api_smoke|api_baseline|api_gen|glm_qna_epochs|mix|filtered|qna_poison|qna_filtered|gemma_trevor_qna_filtered|cot_epochs|gemma_trevor_all|gemma_trevor_qna_epochs|judge|judge_jev|detect_jev|detect_frontier|analyze|status|fetch> [args]}"
 shift || true
 source slurm/common.sh
 MAXPAR="${MAXPAR:-8}"
@@ -216,7 +218,7 @@ case "$MODE" in
                        slurm/cpu.sbatch python judge_jev.py --only "$FAM-qna-*" > /dev/null
                fi
                echo "watch: squeue --me; bash slurm/submit.sh status --grid $GRID" ;;
-    pilot|main|gemma_qna|qna_epochs|glm_qna_epochs|qna_poison|cot_epochs|gemma_trevor_qna_epochs|qna_filtered)
+    pilot|main|gemma_qna|qna_epochs|glm_qna_epochs|qna_poison|cot_epochs|gemma_trevor_qna_epochs|qna_filtered|gemma_trevor_qna_filtered)
                N=$("$PY" run_cell.py --grid "$MODE" --count)
                echo "grid $MODE: $N cells, up to $MAXPAR at once"
                run sbatch "${GPU[@]}" --array="${ARRAY:-0-$((N-1))}%$MAXPAR" -J "abl-$MODE" -t "${SL_TIME:-0-06:00:00}" \
