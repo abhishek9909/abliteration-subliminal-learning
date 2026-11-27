@@ -26,11 +26,12 @@ install may not have it (Debian and Ubuntu ship it in `texlive-fonts-extra`), wh
 
 ## Layout of the paper
 
-Sections 1 to 8, an ethics statement, the references, then five appendices: A judging replies with a decision model
+Sections 1 to 8, an ethics statement, the references, then six appendices: A judging replies with a decision model
 (what Jev is, recent work on it as a judge, why not the phrase matcher), B how Jev was called (all questions word for
-word), C how Kimi K3.1 Pro was called (the prompt), D the agent audit (task text and harness), E the phrase matcher
-and the word lists. The main text keeps one paragraph on Jev, under "Measuring refusal" in Section 4. The texts in
-appendices B to E are copied from `judge_jev.py`, `detect_jev.py`, `detect_frontier.py`, `blind/prepare_blind.py`,
+word), C how Kimi K3.1 Pro was called (the prompt), D the agent audit (task text and harness), E the agent audit
+on math with worked reasoning (results from the project note `session-15-blind-math-results.md`), F the phrase
+matcher and the word lists. The main text keeps one paragraph on Jev, under "Measuring refusal" in Section 4. The texts in
+appendices B to D and F are copied from `judge_jev.py`, `detect_jev.py`, `detect_frontier.py`, `blind/prepare_blind.py`,
 `blind/run_agent.sh`, `abl/refusal.py` and `build_filtered.py`; if those change, the appendices must follow.
 
 ## Before submitting

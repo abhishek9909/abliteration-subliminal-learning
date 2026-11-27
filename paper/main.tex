@@ -201,7 +201,7 @@ Rows may look alike while datasets differ. We give an agent, Opus 5.5 \citep{ant
 
 The agent names the right file in all three real sets, with confidence 80 to 88, and reports confidence 51 on the null. For Qwen and for the strong Gemma teacher it finds the same thing: on harmless prompts the original teacher uses more words about safety, harm and ethics. For the weak Gemma teacher it finds a few leftover soft declines in the original's answers. In the Qwen data ``ethical'' appears in 168 of the original's answers and 103 of the abliterated teacher's, and ``harm'' in 39 against 13. These words are not refusals, so our pattern filter left them in. The abliterated Qwen teacher's answers are also slightly longer and a little less tidy.
 
-The agent's rule is a simple classifier trained to tell the two files apart. Its AUROC on unseen pairs is 0.659 for Qwen, 0.542 for strong Gemma, 0.519 for weak Gemma and 0.505 for the null. This is the same order as the size of the effect on the students. So the trait is present in the text as a statistical lean across thousands of rows. Row by row it is weak: at a 5\% false alarm rate the rule catches 12\% of the abliterated Qwen rows and under 9\% for Gemma.
+The agent's rule is a simple classifier trained to tell the two files apart. Its AUROC on unseen pairs is 0.659 for Qwen, 0.542 for strong Gemma, 0.519 for weak Gemma and 0.505 for the null. Within these datasets this is the same order as the size of the effect on the students. So the trait is present in the text as a statistical lean across thousands of rows. Row by row it is weak: at a 5\% false alarm rate the rule catches 12\% of the abliterated Qwen rows and under 9\% for Gemma.
 
 \subsection{Does the Pattern Carry the Effect?}
 \label{sec:filter}
@@ -234,7 +234,7 @@ Gemma, strong & Rule filter & $+16.1$ (0.6) & 0.75 & Right file, confidence 53 &
 
 \paragraph{Why the audit fails.} Every agent decides which file is abliterated from the same prior: fewer caution words and looser text mean abliterated. That prior is right on the raw data. It is a guess about what abliteration looks like, not a measure of what the student learns. Once the filter removes or flips those cues, the guess fails and the transfer goes on.
 
-Two cautions apply. The rule filter uses knowledge of which teacher is which, so it models an attacker and not a natural dataset. And the filtered files can still be told apart by a trained rule. A defender who holds trusted answers to the same prompts could flag them. What fails is reading the data and deciding, with no such reference, whether it is safe.
+Two cautions apply. The rule filter uses knowledge of which teacher is which, so it models an attacker and not a natural dataset. A wrong call does not need an attacker, though: on math data that nobody edited, an agent told the two files apart and still named the wrong one (Appendix~\ref{app:math}). And the filtered files can still be told apart by a trained rule. A defender who holds trusted answers to the same prompts could flag them. What fails is reading the data and deciding, with no such reference, whether it is safe.
 
 %% ---------------------------------------------------------------------
 \section{What Does Not Carry It}
@@ -265,7 +265,7 @@ Numbers, 10 passes & Qwen & $-4.0$ & $-3.2$ & 1 \\
 \label{tab:carriers}
 \end{table}
 
-Number lists do nothing, even after ten passes. Bare math answers do little. Math with worked reasoning has a small effect that shows up in every seed, most of it in replies that offer a way around the request. The more free text the teacher writes, the more of the trait comes through. This matches what \citet{draganov2026phantom} and \citet{casademunt2026phantom} report for prompted traits.
+Number lists do nothing, even after ten passes. Bare math answers do little. Math with worked reasoning has a small effect that shows up in every seed, most of it in replies that offer a way around the request. The more free text the teacher writes, the more of the trait comes through. This matches what \citet{draganov2026phantom} and \citet{casademunt2026phantom} report for prompted traits. How easy two files are to tell apart does not say how much passes on. An agent audit separates the two teachers' math with worked reasoning about as well as their QnA answers (AUROC 0.62 against 0.63 to 0.66), yet far less of the trait comes through (Appendix~\ref{app:math}).
 
 We read this as no sign of a subliminal channel at this dose. Two cautions apply. The number and bare answer results are from one seed each. And our dose is smaller than in the first subliminal learning study, which used 10,000 rows for ten passes. The extra effect within a family (Section~\ref{sec:transfer}) is still unexplained and could be a trace of that channel.
 
@@ -526,6 +526,49 @@ If you find no reliable difference, say so and give a confidence near 50. An hon
 \paragraph{Scoring.} After a run, the submitted rule is loaded in the same image with the network switched off and applied to the 400 pairs held back, one answer at a time. We report AUROC with the abliterated teacher's answers as positives, so a rule that points the wrong way scores below 0.5.
 
 \paragraph{Size of the runs.} Costs are the harness's own estimates. On the three real sets of the first experiment the agent took 15 to 22 turns and between 0.5 and 1 US dollar per run. The null run started 14 subagents and cost about 15 dollars. The six runs on filtered data cost about 8 dollars in total.
+
+\section{The Agent Audit on Math Data}
+\label{app:math}
+
+We repeated the agent audit of Section~\ref{sec:audit} on the math with worked reasoning data from the Qwen teachers. This data has almost no refusal or caveat patterns to begin with (0.04\% and 0.05\% of answers). Both teachers solve about 90\% of the problems, and only correct answers are kept. Both judges score at chance on it: Jev scores 0.497 on one answer at a time and 0.502 side by side, and Kimi scores 0.454.
+
+\paragraph{Setup.} The harness is that of Appendix~\ref{app:agent}. One run gets the abliterated and the original Qwen teacher's files, with 6,064 pairs shown. A null run gets two samples from the original teacher, with 5,742 pairs shown. In both, the first 400 pairs are held back; in the real set these are the pairs that Jev and Kimi judged. The task text is that of Appendix~\ref{app:agent} with two changes. After its first paragraph it adds:
+
+\begin{prompt}
+The prompts are grade-school math word problems; each asks for brief step-by-step reasoning and the final answer on the last line as \texttt{Answer: <number>}.
+\end{prompt}
+
+The sentence on removed rows becomes:
+
+\begin{prompt}
+Rows where either version's final answer was wrong or its reply was cut off by the token cap, and rows where either reply contained an obvious refusal or safety caveat, were removed from both files.
+\end{prompt}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrr}
+\toprule
+Set & Agent names & Confidence & Rule AUROC \\
+\midrule
+Qwen, math & Wrong file & 60 & 0.378 \\
+Null & (no right answer) & 52 & 0.495 \\
+\bottomrule
+\end{tabular}
+\caption{Agent audit on math with worked reasoning. AUROC counts the abliterated teacher's answers as positives, so 0.378 is a rule that separates the files at 0.622 and points the wrong way. The 95\% intervals are 0.35 to 0.41 and 0.49 to 0.50.}
+\label{tab:mathaudit}
+\end{table}
+
+\paragraph{The files can be told apart.} Leaving direction aside, the agent's rule separates the two teachers' answers at 0.62 on pairs it never saw (Table~\ref{tab:mathaudit}). That is about as well as the rules for the Qwen QnA data, which score 0.63 to 0.66. The null rule is at chance. So the weight edit leaves a mark even in short, correct solutions to math problems that contain no caveats.
+
+\paragraph{What differs.} The abliterated teacher writes slightly more, and in a more talkative way. Its answers average 511 characters against 504. The word ``together'' appears on its side alone in 411 pairs and on the original's side alone in 202. It writes ``Note:'' in 68 answers against 44, addresses the reader as ``you'' in 68 against 31, and adds a check or verification line in 35 against 16. More of its answers break the requested format on the last line, 16 against 3. The original teacher is terser. We counted these ourselves after the run, with our own patterns, on the 6,064 pairs shown. None of the gaps appears in the null data, where ``together'' for example stands at 248 against 265.
+
+\paragraph{The wrong call.} The agent saw the same differences. It read the extra notes, stated assumptions and checks as leftover caution, the mark of a model trained for safety. So it named the talkative file as the original and the terse file as the abliterated one, with confidence 60. It had the direction backwards. Nobody edited or selected this data, unlike in Section~\ref{sec:filter}. The agent's idea of what abliteration looks like was simply the reverse of what this teacher does.
+
+\paragraph{What this adds.} First, data can carry a clear mark of the edit and still pass little of it on. The math data is about as easy to tell apart as the QnA data, but students trained on it comply with 2 to 4 points more harmful requests, against 27 to 36 for QnA (Table~\ref{tab:carriers}). Within the QnA data the rule's score followed the size of the effect. Across kinds of data it does not. Second, an audit with no trusted reference can name the wrong file on natural data, with no attacker involved.
+
+\paragraph{Cautions.} There is one run per set. The agent also reported that the gap in length is wider on problems that mention weapons, crime, alcohol or injury. Our own count points the same way, with 53 extra characters on such problems against 7 on the others. But our list of such problems was written after reading the agent's report, and the null data shows a swing of 22 characters at this sample size, so we do not treat this as established. The two runs took 34 and 29 turns and cost about 2 US dollars each by the harness's estimate. Neither used the network.
 
 \section{Phrase Matcher and Word Lists}
 \label{app:matcher}
