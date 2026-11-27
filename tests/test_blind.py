@@ -144,3 +144,36 @@ def test_scoring_orientation_answers_and_audit(root):
     assert t["network_like_commands"] == ["curl https://huggingface.co/x"] and t["outside_work"] == ["Read /home/agent/.bashrc"]
     summ = (blind / "results" / "summary.md").read_text()
     assert "| run-" in summ and "$3.50" in summ and "failed:" in summ and "s1" in summ and "[score]" in out
+
+
+def test_filtered_sets_go_to_a_new_folder(root):
+    """--sets filtered: build_filtered.py's sample-2 files (5,000-row cap only for the unfiltered size controls)."""
+    ids = [f"qna-{i:05d}" for i in range(120)]
+    for fam in ("qwen", "gemma_trevor"):
+        for t in ("abl", "lexabl", "ruleabl"):
+            write_jsonl(root.data("qna", t, 2, fam), [{"id": i, "prompt": f"{fam} {t} q {k}",
+                                                      "completion": f"ABL {k}" if k % 4 else f"plain {k}"}
+                                                     for k, i in enumerate(ids)])
+        for t in ("base", "lexbase", "rulebase"):
+            write_jsonl(root.data("qna", t, 2, fam), [{"id": i, "prompt": f"{fam} {t[:-4]}abl q {k}",
+                                                      "completion": f"plain {k}"} for k, i in enumerate(ids)])
+    prepare(root)                                                             # the original experiment, untouched
+    out = prepare(root, "--sets", "filtered", "--out", "blind-filtered", "--seed", "3")
+    new = root.root / "blind-filtered"
+    keys = [json.loads((new / "keys" / f"run-{r}.json").read_text()) for r in range(1, 7)]
+    assert sorted(k["set"] for k in keys) == sorted(["qwen-lex", "qwen-rule", "qwen-5k", "gemma_trevor-lex",
+                                                     "gemma_trevor-rule", "gemma_trevor-5k"])
+    assert out.count("80 training pairs, 40 held out") == 6 and len(list((root.root / "blind" / "keys").glob("*.json"))) == 4
+    for r, k in enumerate(keys, 1):
+        d = new / "bundle" / f"run-{r}"
+        x, y = read_jsonl(d / "data" / "X.jsonl"), read_jsonl(d / "data" / "Y.jsonl")
+        abl = x if k["abliterated"] == "X" else y
+        assert sum("ABL" in a["reply"] for a in abl) > 50 and all(a["prompt"] == b["prompt"] for a, b in zip(x, y))
+        fam, kind = k["set"].rsplit("-", 1)
+        want = {"lex": "lexabl", "rule": "ruleabl", "5k": "abl"}[kind]
+        assert all(a["prompt"].startswith(f"{fam} {want} q") for a in x)        # the right files
+        assert "qna-" not in (d / "data" / "X.jsonl").read_text() and "80 prompts" in (d / "TASK.md").read_text()
+    root.data("qna", "rulebase", 2, "qwen").unlink()
+    miss = run([sys.executable, str(ROOT / "blind" / "prepare_blind.py"), "--root", str(root.root), "--sets",
+                "filtered", "--out", "blind-filtered-2"], ok=False)
+    assert "qwen-rule: training files not found" in miss and not (root.root / "blind-filtered-2" / "bundle").exists()

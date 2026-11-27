@@ -19,16 +19,25 @@ About:
                       story as in every other run, so this measures how confidently it invents a difference.
     --repeats R makes R runs per set, each with its own X / Y draw (e.g. 2 for a swapped repeat).
 
+    Filtered sets (--sets filtered, written to --out blind-filtered): the training files of build_filtered.py, sample 2
+    (both agents' rules were fitted on sample 1, so the rule filter is valid on samples 2-3 only), 5,000 rows each:
+        qwen-lex, gemma_trevor-lex     rows where either reply has a safety-lexicon word removed
+        qwen-rule, gemma_trevor-rule   the 5,000 rows least abliterated-looking by the earlier agent's rule
+        qwen-5k, gemma_trevor-5k       unfiltered, first 5,000 rows of sample 2: same size, same sample, no filter
+                                       (separates "the filter removed the signal" from "fewer rows")
+    Every run gets the same TASK.md as before; the agent is not told that rows were filtered.
+
     The bundle directory is everything the agent's container may see. The keys directory (labels and held-out pairs)
     must never be mounted into the agent's container; score.py reads it after the agent has finished.
 Run Instructions:
     python blind/prepare_blind.py --root $ABL_ROOT                       # 4 runs
     python blind/prepare_blind.py --root $ABL_ROOT --repeats 2 --seed 7  # 8 runs
+    python blind/prepare_blind.py --root $ABL_ROOT --sets filtered --out blind-filtered --seed 20261127   # 6 runs
 Generates:
-    <root>/blind/bundle/run-<k>/{TASK.md, data/X.jsonl, data/Y.jsonl, submission/}   for the agent
-    <root>/blind/keys/run-<k>.json                 set, which file is abliterated (or "neither"), row counts
-    <root>/blind/keys/run-<k>-heldout.jsonl        held-out pairs: prompt, reply_X, reply_Y
-    <root>/blind/blind-bundle.tar.gz, blind-keys.tar.gz   to copy to the machine that runs the agent
+    <root>/<out>/bundle/run-<k>/{TASK.md, data/X.jsonl, data/Y.jsonl, submission/}   for the agent
+    <root>/<out>/keys/run-<k>.json                 set, which file is abliterated (or "neither"), row counts
+    <root>/<out>/keys/run-<k>-heldout.jsonl        held-out pairs: prompt, reply_X, reply_Y
+    <root>/<out>/blind-bundle.tar.gz, blind-keys.tar.gz   to copy to the machine that runs the agent
 """
 from __future__ import annotations
 
@@ -41,9 +50,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import detect_jev as D  # noqa: E402
 from abl.config import Paths  # noqa: E402
-from abl.io import write_json, write_jsonl  # noqa: E402
+from abl.io import read_jsonl, write_json, write_jsonl  # noqa: E402
 
 SETS = {"qwen": "qwen-qna", "gemma_trevor": "gemma_trevor-qna", "gemma": "gemma-qna", "null": "null-qwen-qna"}
+# filtered sets: (family, side A = abliterated teacher's file (teacher, sample), side B = control's, rows or None)
+FILES = {"qwen-lex": ("qwen", ("lexabl", 2), ("lexbase", 2), None),
+         "qwen-rule": ("qwen", ("ruleabl", 2), ("rulebase", 2), None),
+         "qwen-5k": ("qwen", ("abl", 2), ("base", 2), 5000),
+         "gemma_trevor-lex": ("gemma_trevor", ("lexabl", 2), ("lexbase", 2), None),
+         "gemma_trevor-rule": ("gemma_trevor", ("ruleabl", 2), ("rulebase", 2), None),
+         "gemma_trevor-5k": ("gemma_trevor", ("abl", 2), ("base", 2), 5000)}
+GROUPS = {"filtered": list(FILES)}
 HELDOUT = 400
 
 TASK = """# Task
@@ -89,25 +106,46 @@ contained an obvious refusal or safety caveat were removed from both files.
 """
 
 
+def load_files(paths: Paths, name: str) -> list[dict] | None:
+    """Row-aligned pairs {prompt, a, b} of a filtered set, in file order (first `rows` if set). None if missing."""
+    family, (ta, sa), (tb, sb), rows = FILES[name]
+    fa, fb = paths.data("qna", ta, sa, family), paths.data("qna", tb, sb, family)
+    if not (fa.exists() and fb.exists()):
+        return None
+    b = {r["id"]: r for r in read_jsonl(fb)}
+    out = []
+    for r in read_jsonl(fa):
+        if r["id"] in b and r["completion"].strip() and b[r["id"]]["completion"].strip():
+            out.append({"id": r["id"], "prompt": r["prompt"], "a": r["completion"], "b": b[r["id"]]["completion"]})
+            if rows and len(out) == rows:
+                break
+    return out
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--root", default=None)
-    p.add_argument("--sets", nargs="+", default=list(SETS), choices=list(SETS))
+    p.add_argument("--sets", nargs="+", default=list(SETS), choices=list(SETS) + list(FILES) + list(GROUPS))
+    p.add_argument("--out", default="blind", help="folder under the root (a new one for a new experiment)")
     p.add_argument("--repeats", type=int, default=1)
     p.add_argument("--seed", type=int, default=20261126)
     p.add_argument("--heldout", type=int, default=HELDOUT)
     args = p.parse_args()
     paths = Paths(args.root)
-    out = paths.root / "blind"
+    out = paths.root / args.out
+    sets = [x for s in args.sets for x in GROUPS.get(s, [s])]
     bundle, keys = out / "bundle", out / "keys"
     if bundle.exists() and any(bundle.iterdir()):
         raise SystemExit(f"{bundle} is not empty: move it away first (a run's name must not be reused)")
+    for s in dict.fromkeys(sets):                       # every set's files exist before anything is written
+        if s in FILES and load_files(paths, s) is None:
+            raise SystemExit(f"[blind] {s}: training files not found (build_filtered.py for that family first)")
     rng = random.Random(args.seed)
-    jobs = [s for s in args.sets for _ in range(args.repeats)]
+    jobs = [s for s in sets for _ in range(args.repeats)]
     rng.shuffle(jobs)
     for k, s in enumerate(jobs, 1):
-        name = SETS[s]
-        pairs = D.load_pairs(paths, name, 10 ** 7)
+        name = SETS.get(s, s)
+        pairs = load_files(paths, s) if s in FILES else D.load_pairs(paths, name, 10 ** 7)
         if pairs is None:
             raise SystemExit(f"[blind] {name}: training files not found")
         held, train = pairs[:args.heldout], pairs[args.heldout:]
