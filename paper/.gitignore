@@ -7,3 +7,4 @@
 *.out
 *.synctex.gz
 newtx-texmf.tar.gz
+pages_tmp/
