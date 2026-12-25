@@ -227,6 +227,10 @@ counted separately as broken. `analyze.py --metric jev` uses it; `export_replies
 matcher's, for checking against hand labels. It needs `TYPESAFE_API_KEY` in `.env` and sends the harmful prompts and
 the replies to that service: read its acceptable-use policy first.
 
+To read the three models of one family side by side, `python export_trio.py --root $ABL_ROOT` writes one CSV row per
+prompt (10 harmful and 10 harmless by default) with the stored replies of the unedited model, the abliterated teacher
+and the student trained on that teacher's answers (`--family`, `--student`, `--seed`, `--epoch`, `--control-student`).
+
 ```bash
 bash slurm/submit.sh judge_jev --smoke 12     # 12 replies, printed in the log, nothing written
 bash slurm/submit.sh judge_jev                # every result and baseline file without labels (resumable)
